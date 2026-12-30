@@ -27,6 +27,7 @@ import { ServerRuntime, thingServer } from "@earendil-works/pi-roam/v1/server";
 import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { HEX_SWITCHES, HexMode, HexSourceKind, HexStatus, HexToolsKind, SourceUrl } from "./contract.ts";
 import {
+	daemonRunning,
 	ensureEndpoint,
 	ensureEnrolled,
 	ensureIntegration,
@@ -34,6 +35,7 @@ import {
 	namesOf,
 	serverToken,
 	startTunnel,
+	stopDaemon,
 	type Tunnel,
 } from "./execonnect.ts";
 import { messages } from "./messages.ts";
@@ -119,8 +121,11 @@ function workerOnly(_params: object, principal: PiRoamPrincipal) {
 	);
 }
 
+/** What stops Server mode's parts. */
+type Stop = () => Promise<void>;
+
 /** What Server mode runs while it is on: the URL client Pis use, and its stop. */
-type Serving = { readonly url: string; stop(): Promise<void> };
+type Serving = { readonly url: string; stop: Stop };
 
 /** The shortest clear text of a failure for the Settings status (the full text goes to the log). */
 const short = (detail: string): string => detail.split("\n")[0].slice(0, 200);
@@ -134,13 +139,15 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 		const mode = self.derive([stored], ([{ mode }]) => mode);
 
 		let serving: Serving | undefined;
+		let pendingStop: Stop | undefined;
 		let generation = 0;
 		let closed = false;
 
 		const stopServing = async () => {
-			const live = serving;
+			const parts = [serving?.stop, pendingStop].filter((fn): fn is Stop => fn !== undefined);
 			serving = undefined;
-			if (live !== undefined) await live.stop().catch(() => undefined);
+			pendingStop = undefined;
+			for (const stop of parts) await stop().catch(() => undefined);
 		};
 
 		const setState = async (
@@ -183,17 +190,27 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 				await setState({ status: "off", problem: "", serveUrl: "" }, ctx).catch(() => undefined);
 				return;
 			}
+			const still = () => !closed && mine === generation;
 			try {
 				await setState({ status: "starting", problem: "", serveUrl: namesOf().url }, ctx).catch(() => undefined);
-				const started = await startServing(runtime.value.dataDir, log);
-				if (mine !== generation || closed) {
+				const started = await startServing(
+					runtime.value.dataDir,
+					log,
+					(stop) => {
+						pendingStop = stop;
+					},
+					still,
+				);
+				if (!still()) {
+					pendingStop = undefined;
 					await started.stop().catch(() => undefined);
 					return;
 				}
+				pendingStop = undefined;
 				serving = started;
 				await setState({ status: "online", problem: "", serveUrl: started.url }, ctx).catch(() => undefined);
 			} catch (error) {
-				if (mine !== generation || closed) return;
+				if (!still()) return;
 				const detail = error instanceof Error ? error.message : String(error);
 				log(`hex-annotations: Server mode failed: ${detail}`);
 				await setState({ status: "error", problem: short(detail) }, ctx).catch(() => undefined);
@@ -241,8 +258,17 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
-/** Starts Server mode: the loopback HTTP server on a free port, the execonnect child and its exe.dev setup. */
-async function startServing(dataDir: string, log: (line: string) => void): Promise<Serving> {
+/**
+ * Starts Server mode: the loopback HTTP server on a free port, the execonnect child and its exe.dev setup. `register`
+ * gets the stop as soon as there is something to stop (a close during start-up stops it at once); `still` turns
+ * false when this start is no longer wanted.
+ */
+async function startServing(
+	dataDir: string,
+	log: (line: string) => void,
+	register: (stop: Stop) => void,
+	still: () => boolean,
+): Promise<Serving> {
 	const dir = path.join(dataDir, "hex-annotations");
 	const binDir = path.join(dir, "bin");
 	const stateDir = path.join(dir, "execonnect");
@@ -255,25 +281,27 @@ async function startServing(dataDir: string, log: (line: string) => void): Promi
 	const token = await serverToken(dir);
 	const served = await serveAnnotations(log, token);
 	let tunnel: Tunnel | undefined;
-	try {
-		const binary = await execonnectBinary(binDir, log);
-		tunnel = startTunnel(binary, stateDir, log);
-		await ensureEnrolled(names, tunnel, log);
-		await ensureEndpoint(names, tunnel, served.port);
-		await ensureIntegration(names, token, log);
-	} catch (error) {
+	const stopAll = async () => {
 		if (tunnel !== undefined) await tunnel.stop().catch(() => undefined);
 		await served.close().catch(() => undefined);
+	};
+	register(stopAll);
+	try {
+		const binary = await execonnectBinary(binDir, log);
+		if (!still()) throw new Error("hex-annotations: cancelled");
+		// An execonnect left on this state dir (from before a Pi restart) holds the control socket: stop it first.
+		if (await daemonRunning(binary, stateDir)) await stopDaemon(binary, stateDir, log);
+		if (!still()) throw new Error("hex-annotations: cancelled");
+		tunnel = startTunnel(binary, stateDir, log);
+		await ensureEnrolled(names, tunnel, log, still);
+		await ensureEndpoint(names, tunnel, served.port);
+		if (!still()) throw new Error("hex-annotations: cancelled");
+		await ensureIntegration(names, token, log, still);
+	} catch (error) {
+		await stopAll();
 		throw error;
 	}
-	const running = tunnel;
-	return {
-		url: names.url,
-		stop: async () => {
-			await running.stop();
-			await served.close();
-		},
-	};
+	return { url: names.url, stop: stopAll };
 }
 
 /** `typed` as an annotations URL: https (or http for loopback only), no user, path, query or fragment; "" clears it. */

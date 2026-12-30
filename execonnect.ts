@@ -173,6 +173,11 @@ export function startTunnel(binary: string, stateDir: string, log: (line: string
 	let quick = 0;
 	let startedAt = 0;
 
+	const onExit = () => {
+		child?.kill("SIGTERM");
+	};
+	process.on("exit", onExit);
+
 	const start = () => {
 		if (stopping) return;
 		startedAt = Date.now();
@@ -219,6 +224,7 @@ export function startTunnel(binary: string, stateDir: string, log: (line: string
 		cli: (args, input) => run(binary, ["--state-dir", stateDir, ...args], 30000, input),
 		stop: async () => {
 			stopping = true;
+			process.off("exit", onExit);
 			if (restart !== undefined) clearTimeout(restart);
 			const running = child;
 			if (running === undefined || running.exitCode !== null) return;
@@ -234,11 +240,42 @@ export function startTunnel(binary: string, stateDir: string, log: (line: string
 	};
 }
 
-/** Waits until `check` holds, polling every half second; throws `fail` after `ms`. */
-async function waitFor(check: () => Promise<boolean>, ms: number, fail: string): Promise<void> {
+/** Whether an execonnect daemon answers on `stateDir`'s control socket now. */
+export async function daemonRunning(binary: string, stateDir: string): Promise<boolean> {
+	const status = await run(binary, ["--state-dir", stateDir, "status"], 10000);
+	return /Service:\s*running/i.test(status.out);
+}
+
+/**
+ * Stops an execonnect daemon left on `stateDir` (from before a Pi restart): its pid is the owner of its control
+ * socket (`lsof`), sent SIGTERM.
+ */
+export async function stopDaemon(binary: string, stateDir: string, log: (line: string) => void): Promise<void> {
+	const socket = path.join(stateDir, "control.sock");
+	const found = await run("lsof", ["-t", socket], 10000).catch(() => ({ ok: false, out: "" }));
+	for (const line of found.out.split("\n")) {
+		const pid = Number(line.trim());
+		if (!Number.isInteger(pid) || pid <= 0) continue;
+		try {
+			process.kill(pid, "SIGTERM");
+			log(`hex-annotations: stopped an execonnect left from before (pid ${pid})`);
+		} catch {
+			// Already gone.
+		}
+	}
+	await waitFor(
+		async () => !(await daemonRunning(binary, stateDir)),
+		5000,
+		"hex-annotations: an old execonnect did not stop",
+	).catch((error) => log(error instanceof Error ? error.message : String(error)));
+}
+
+/** Waits until `check` holds, polling every half second; throws `fail` after `ms` (or when `still` turns false). */
+async function waitFor(check: () => Promise<boolean>, ms: number, fail: string, still?: () => boolean): Promise<void> {
 	const until = Date.now() + ms;
 	for (;;) {
 		if (await check()) return;
+		if (still !== undefined && !still()) throw new Error("hex-annotations: cancelled");
 		if (Date.now() >= until) throw new Error(fail);
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
@@ -254,11 +291,17 @@ async function enrolled(tunnel: Tunnel): Promise<boolean> {
  * Ensures the execonnect child is enrolled: creates the External Connection `names.connection` on exe.dev (replacing
  * one of that name this machine is not enrolled to), enrolls with its one-time token (over stdin, not as an argument).
  */
-export async function ensureEnrolled(names: Names, tunnel: Tunnel, log: (line: string) => void): Promise<void> {
+export async function ensureEnrolled(
+	names: Names,
+	tunnel: Tunnel,
+	log: (line: string) => void,
+	still?: () => boolean,
+): Promise<void> {
 	await waitFor(
 		async () => (await tunnel.cli(["status"])).out.includes("Enrollment:"),
 		20000,
 		"hex-annotations: the execonnect daemon did not start",
+		still,
 	);
 	if (await enrolled(tunnel)) return;
 
@@ -280,7 +323,7 @@ export async function ensureEnrolled(names: Names, tunnel: Tunnel, log: (line: s
 	if (token === "") throw new Error(`hex-annotations: no enroll token in the answer: ${brief(made.out)}`);
 	const result = await tunnel.cli(["enroll", "--force"], `${token}\n`);
 	if (!result.ok) throw new Error(`hex-annotations: execonnect enroll failed: ${brief(result.out)}`);
-	await waitFor(() => enrolled(tunnel), 15000, "hex-annotations: execonnect did not enroll");
+	await waitFor(() => enrolled(tunnel), 15000, "hex-annotations: execonnect did not enroll", still);
 }
 
 /** Ensures the endpoint `names.endpoint` names `http://127.0.0.1:<port>` in the execonnect child. */
@@ -311,10 +354,16 @@ function integrationOk(shown: Json, names: Names): boolean {
  * bearer token injected by exe.dev (`--bearer`, over stdin: the VM never sees it), no attachment. Retries while
  * exe.dev learns the endpoint from the connector.
  */
-export async function ensureIntegration(names: Names, token: string, log: (line: string) => void): Promise<void> {
+export async function ensureIntegration(
+	names: Names,
+	token: string,
+	log: (line: string) => void,
+	still?: () => boolean,
+): Promise<void> {
 	const deadline = Date.now() + 60000;
 	let last = "";
 	for (;;) {
+		if (still !== undefined && !still()) throw new Error("hex-annotations: cancelled");
 		const shownRun = await sshExeDev(["integrations", "show", names.integration, "--json"]);
 		const shown = shownRun.ok ? parseJson(shownRun.out) : undefined;
 		if (typeof shown === "object" && shown !== null && !Array.isArray(shown)) {
