@@ -16,6 +16,40 @@ export function annotationsDir(): string {
 	);
 }
 
+/** The URL of an annotations server reached over execonnect (`HEX_ANNOTATIONS_URL`): unset → read this Mac's folder. */
+function remoteUrl(): string | undefined {
+	const url = process.env.HEX_ANNOTATIONS_URL?.trim();
+	return url === undefined || url === "" ? undefined : url.replace(/\/+$/, "");
+}
+
+/** One JSON answer from a remote annotations server; a failure names the server and its message. */
+async function remoteAnswer<T>(url: URL): Promise<T> {
+	let response: Response;
+	try {
+		response = await fetch(url, { signal: AbortSignal.timeout(60000) });
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		throw new Error(`hex-annotations: remote ${url.origin} did not answer (${why})`);
+	}
+	const body = await response.text();
+	if (!response.ok) {
+		let message = body;
+		try {
+			message = text(rec(JSON.parse(body)).error) || body;
+		} catch {
+			// Not JSON: keep the body's text.
+		}
+		throw new Error(
+			`hex-annotations: remote ${url.origin} answered ${response.status}${message ? `: ${message}` : ""}`,
+		);
+	}
+	try {
+		return JSON.parse(body) as T;
+	} catch {
+		throw new Error(`hex-annotations: remote ${url.origin} answered no JSON`);
+	}
+}
+
 /** The MIME type of the images Hex writes, by their extension. */
 const MIME: Record<string, string> = {
 	".png": "image/png",
@@ -124,6 +158,15 @@ export async function readAnnotation(
 	frames: readonly number[] = [],
 	dir = annotationsDir(),
 ): Promise<HexRead> {
+	const remote = remoteUrl();
+	if (remote !== undefined) {
+		const url = new URL(`${remote}/read`);
+		url.searchParams.set("annotation", input);
+		if (frames.length > 0) url.searchParams.set("frames", frames.join(","));
+		const read = await remoteAnswer<HexRead>(url);
+		if (!Array.isArray(read.images)) throw new Error(`hex-annotations: remote ${remote} answered no read`);
+		return read;
+	}
 	const bundle = await resolveBundle(input, dir);
 	const manifest = await readManifest(bundle);
 	const base = path.basename(bundle);
@@ -185,6 +228,14 @@ export async function readAnnotation(
 
 /** Lists the newest annotations, newest first. */
 export async function listAnnotations(limit = 10, dir = annotationsDir()): Promise<HexList> {
+	const remote = remoteUrl();
+	if (remote !== undefined) {
+		const url = new URL(`${remote}/list`);
+		url.searchParams.set("limit", String(limit));
+		const listed = await remoteAnswer<HexList>(url);
+		if (!Array.isArray(listed.annotations)) throw new Error(`hex-annotations: remote ${remote} answered no list`);
+		return listed;
+	}
 	const root = await rootOf(dir);
 	const names = await bundleNames(root);
 	const annotations: HexListRow[] = [];

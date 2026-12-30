@@ -24,7 +24,7 @@ added to a prompt.
 - The **worker facet** gives every session's agents the tools (behind code mode), a namespace description and
   instructions, and a seeded **Hex annotations** tools kind in Pi — so a place can switch each tool off or override
   it, and the switches show in Settings.
-- `HEX_ANNOTATIONS_DIR` overrides the annotations folder (used by the tests).
+- `HEX_ANNOTATIONS_DIR` overrides the annotations folder (used by the tests); `HEX_ANNOTATIONS_URL` makes the reader call a remote annotations server (`serve.ts` behind execonnect) instead.
 
 ## Install
 
@@ -32,6 +32,56 @@ Requires Pi Roam (Node 26.15.1+) and [Hex](https://anoma.ly/hex/) on the same Ma
 
 Add this folder as a plugin source in Pi (Plugins → Add plugin, or `pi-roam plugin install <folder>`), then apply.
 The **Hex annotations** tools thing is seeded in Pi on load; there is nothing else to set up.
+
+## Remote Pi (execonnect)
+
+A Pi on another machine (for example an exe.dev VM) cannot see this Mac's folder. For that case, serve the
+annotations to it through an [exe.dev External Connection](https://exe.dev/docs/integrations-external-connections)
+(`execonnect`):
+
+```
+Remote Pi on the VM ──► https://<name>.int.exe.xyz ──► exe.dev ══ tunnel ══► execonnect on the Mac ──► serve.ts (127.0.0.1:8787) ──► annotations folder
+```
+
+1. On the Mac, make a token and start the loopback server (`serve.ts`). It answers `/list` and `/read` and nothing
+   else, and only with `Authorization: Bearer $HEX_ANNOTATIONS_TOKEN`.
+
+   ```sh
+   export HEX_ANNOTATIONS_TOKEN="$(openssl rand -hex 32)"
+   node serve.ts          # http://127.0.0.1:8787 (HEX_ANNOTATIONS_PORT overrides)
+   ```
+
+2. On the Mac, install and start execonnect, and create the External Connection:
+
+   ```sh
+   curl -fsSL https://exe.dev/execonnect/install.sh | sh
+   execonnect serve       # in another terminal; or a launchd agent
+   ssh exe.dev integrations setup execonnect --name=hex-annotations   # prints: execonnect enroll ect_…
+   execonnect enroll ect_…
+   execonnect endpoint add annotations http://127.0.0.1:8787
+   ```
+
+3. On exe.dev, make the HTTP proxy integration that injects the token — exe.dev stores it, the VM never sees it —
+   and attach it to the remote Pi's VM:
+
+   ```sh
+   ssh exe.dev integrations add http-proxy --name=hex-annotations \
+     --external-connection=hex-annotations --endpoint=annotations \
+     --bearer "$HEX_ANNOTATIONS_TOKEN" --attach=vm:<vm>
+   ```
+
+4. On the remote Pi, install this plugin from git, set `HEX_ANNOTATIONS_URL=https://hex-annotations.int.exe.xyz`
+   for the Pi server's process, and restart it:
+
+   ```sh
+   pi-roam plugin install https://github.com/mydnicq/pi-hex-annotations --yes
+   ```
+
+With `HEX_ANNOTATIONS_URL` set, the reader calls that URL instead of this Mac's folder (`/list` and `/read`).
+Without it, nothing changes: local mode.
+
+Teardown: `ssh exe.dev integrations setup execonnect -d --name=hex-annotations` removes the connection and the
+integration it backs; `pi-roam plugin remove <source>` removes the plugin from the remote Pi.
 
 ## Develop
 
