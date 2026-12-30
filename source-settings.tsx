@@ -1,13 +1,12 @@
-// The Hex annotations source's Settings part: the annotations URL — empty reads this machine's folder, a URL reads
-// that server (an execonnect endpoint, like https://hex-annotations.int.exe.xyz). The reader follows the saved URL
-// from the next call on. A reader without Edit sees the URL and no control. The field saves on Enter or Save; a
-// refusal stays for correction.
+// The Hex annotations source's Settings part: the mode (Local: this machine's folder; Server: serve to remote Pis
+// through execonnect; Client: read a Server mode Pi's URL), the client's URL and the server's status. A reader without
+// Edit sees the values and no control. Changing the mode or the URL is Admin's.
 
 import { Button, Stack } from "@earendil-works/elanor-react";
 import {
 	ErrorLine,
 	InputRow,
-	LinkIcon,
+	PickRow,
 	RowList,
 	RowNote,
 	type ThingSettingsProps,
@@ -16,15 +15,21 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
-import type { HexSourceKind } from "./contract.ts";
+import { HEX_INTEGRATION, HEX_INTEGRATION_URL, HEX_MODES, type HexMode, type HexSourceKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
-export const SOURCE_READ = ["url"] as const;
+export const SOURCE_READ = ["mode", "url", "status", "problem"] as const;
 
-/** The annotations URL, changed in place where Edit is granted (and the part not shown read only). */
+const MODE_MESSAGE: Record<HexMode, "modeLocal" | "modeServer" | "modeClient"> = {
+	local: "modeLocal",
+	server: "modeServer",
+	client: "modeClient",
+};
+
+/** The annotations source: its mode, the client's URL and the server's status. */
 export function SourceSettings({ held, readOnly }: ThingSettingsProps<typeof HexSourceKind, typeof SOURCE_READ>) {
-	const { url } = held.data;
+	const { mode, url, status, problem } = held.data;
 	const edit = readOnly ? undefined : held.can.edit;
 	const { t } = useMessages(messages);
 	const action = useAction(held);
@@ -34,44 +39,84 @@ export function SourceSettings({ held, readOnly }: ThingSettingsProps<typeof Hex
 	}, [url]);
 	const next = draft.trim();
 	const dirty = next !== url;
-	const save = async () => {
+
+	const pickMode = async (value: HexMode) => {
+		if (edit === undefined || action.pending || value === mode) return;
+		await action.run((ctx) => edit.setMode({ mode: value }, ctx));
+	};
+	const saveUrl = async () => {
 		if (edit === undefined || action.pending || !dirty) return;
 		await action.run((ctx) => edit.setUrl({ url: next }, ctx));
 	};
+	const options = HEX_MODES.map((value) => ({ value, label: t(MODE_MESSAGE[value]) }));
+	const statusText =
+		status === "error"
+			? t("statusError", problem === "" ? "?" : problem)
+			: status === "starting"
+				? t("statusStarting")
+				: status === "online"
+					? t("statusOnline")
+					: t("statusOff");
 	return (
 		<Stack align="stretch" gap="small" data-hex-annotations-source="">
 			<RowNote>{t("sourceNote")}</RowNote>
 			<RowList>
 				{edit === undefined ? (
-					<ValueRow
-						data={{ "data-hex-annotations-url": "" }}
-						Icon={LinkIcon}
-						label={t("sourceUrl")}
-						description={url === "" ? t("sourceLocal") : url}
-					/>
+					<>
+						<ValueRow
+							data={{ "data-hex-annotations-mode": mode }}
+							label={t("mode")}
+							description={t(MODE_MESSAGE[mode])}
+						/>
+						{mode === "client" ? (
+							<ValueRow
+								data={{ "data-hex-annotations-url": "" }}
+								label={t("sourceUrl")}
+								description={url === "" ? "—" : url}
+							/>
+						) : null}
+						{mode === "server" ? <ValueRow label={t("status")} description={statusText} /> : null}
+					</>
 				) : (
-					<InputRow
-						data={{ "data-hex-annotations-url": "" }}
-						label={t("sourceUrl")}
-						placeholder="https://hex-annotations.int.exe.xyz"
-						value={draft}
-						onChange={setDraft}
-						onSubmit={() => void save()}
-						end={
-							<Button
-								hierarchy="secondary"
-								disabled={!dirty}
-								pending={action.pending}
-								onClick={() => void save()}
-							>
-								{t("save")}
-							</Button>
-						}
-					/>
+					<>
+						<PickRow
+							data={{ "data-hex-annotations-mode": mode }}
+							label={t("mode")}
+							value={mode}
+							options={options}
+							onPick={(value) => void pickMode(value as HexMode)}
+						/>
+						{mode === "client" ? (
+							<InputRow
+								data={{ "data-hex-annotations-url": "" }}
+								label={t("sourceUrl")}
+								placeholder={t("sourceUrlPlaceholder")}
+								value={draft}
+								onChange={setDraft}
+								onSubmit={() => void saveUrl()}
+								end={
+									<Button
+										hierarchy="secondary"
+										disabled={!dirty}
+										pending={action.pending}
+										onClick={() => void saveUrl()}
+									>
+										{t("save")}
+									</Button>
+								}
+							/>
+						) : null}
+					</>
 				)}
 			</RowList>
+			{mode === "server" ? (
+				<>
+					{edit === undefined ? null : <RowNote>{statusText}</RowNote>}
+					<RowNote>{t("serverUrl", HEX_INTEGRATION_URL)}</RowNote>
+					<RowNote>{t("serverAttach", HEX_INTEGRATION)}</RowNote>
+				</>
+			) : null}
 			<ErrorLine text={action.error} />
-			{edit === undefined ? null : <RowNote>{url === "" ? t("sourceLocal") : t("sourceRemote", url)}</RowNote>}
 		</Stack>
 	);
 }

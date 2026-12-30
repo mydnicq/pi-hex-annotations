@@ -1,33 +1,15 @@
-// A loopback HTTP server that serves this Mac's Hex annotations for a remote Pi through an exe.dev External
-// Connection (execonnect). The remote Pi's copy of the plugin reads it when HEX_ANNOTATIONS_URL names its address:
-//
-//   GET /list?limit=10
-//   GET /read?annotation=<id|latest>[&frames=1,2]
-//
-// Every request needs `Authorization: Bearer $HEX_ANNOTATIONS_TOKEN`; the exe.dev HTTP proxy integration injects
-// that header, so the remote Pi never holds the token. The server listens on 127.0.0.1 only and serves nothing else.
-//
-// Run: HEX_ANNOTATIONS_TOKEN=… node serve.ts   (HEX_ANNOTATIONS_PORT, default 8787; HEX_ANNOTATIONS_DIR as reader.ts)
+// The loopback HTTP server of Server mode: it answers `/list` and `/read` from this machine's annotations folder
+// for execonnect, which forwards the HTTP proxy integration's requests to it. It listens on 127.0.0.1 on a free port
+// and serves nothing else; exe.dev admits only the VMs that have the HTTP proxy integration attached.
 
-import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { annotationsDir, listAnnotations, readAnnotation } from "./reader.ts";
+import { listAnnotations, readAnnotation } from "./reader.ts";
 
-const HOST = "127.0.0.1";
-const PORT = Number(process.env.HEX_ANNOTATIONS_PORT || "8787");
-const TOKEN = process.env.HEX_ANNOTATIONS_TOKEN?.trim() ?? "";
-
-if (TOKEN === "") {
-	console.error("hex-annotations serve: set HEX_ANNOTATIONS_TOKEN (the bearer token the exe.dev HTTP proxy injects)");
-	process.exit(1);
-}
-
-/** Whether the request carries the bearer token the exe.dev proxy injects. */
-function allowed(request: IncomingMessage): boolean {
-	const got = Buffer.from(request.headers.authorization ?? "");
-	const want = Buffer.from(`Bearer ${TOKEN}`);
-	return got.length === want.length && timingSafeEqual(got, want);
-}
+/** A running annotations server: its port on 127.0.0.1, and its close. */
+export type Served = {
+	readonly port: number;
+	close(): Promise<void>;
+};
 
 /** `frames=1,2`: integers from 1 to 1000; `undefined` when malformed. */
 function framesOf(raw: string | null): number[] | undefined {
@@ -41,7 +23,6 @@ type Answer = { readonly status: number; readonly body: unknown };
 /** One request's answer: the reader's `list` or `read`, and nothing else. */
 async function answer(request: IncomingMessage, url: URL): Promise<Answer> {
 	if (request.method !== "GET") return { status: 405, body: { error: "method not allowed: use GET" } };
-	if (!allowed(request)) return { status: 401, body: { error: "unauthorized" } };
 	if (url.pathname === "/list") {
 		const limit = Number(url.searchParams.get("limit") ?? "10");
 		if (!Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -68,21 +49,35 @@ function send(response: ServerResponse, status: number, body: unknown): void {
 	response.end(json);
 }
 
-const server = createServer(async (request, response) => {
-	const url = new URL(request.url ?? "/", `http://${HOST}:${PORT}`);
-	let status = 500;
-	try {
-		const result = await answer(request, url);
-		status = result.status;
-		send(response, status, result.body);
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		status = /no annotation|outside the annotations folder|no annotations folder/.test(message) ? 404 : 500;
-		send(response, status, { error: message });
-	}
-	console.log(`${new Date().toISOString()} ${request.method} ${url.pathname}${url.search} ${status}`);
-});
-
-server.listen(PORT, HOST, () => {
-	console.log(`hex-annotations serve: reading ${annotationsDir()} on http://${HOST}:${PORT}`);
-});
+/** Starts the annotations server on 127.0.0.1, a free port; `log` gets its start and each request line. */
+export async function serveAnnotations(log: (line: string) => void): Promise<Served> {
+	const server = createServer(async (request, response) => {
+		const url = new URL(request.url ?? "/", "http://127.0.0.1");
+		let status = 500;
+		try {
+			const result = await answer(request, url);
+			status = result.status;
+			send(response, status, result.body);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			status = /no annotation|outside the annotations folder|no annotations folder/.test(message) ? 404 : 500;
+			send(response, status, { error: message });
+		}
+		log(`hex-annotations: ${request.method} ${url.pathname}${url.search} ${status}`);
+	});
+	await new Promise<void>((resolve, reject) => {
+		server.once("error", reject);
+		server.listen(0, "127.0.0.1", () => resolve());
+	});
+	const address = server.address();
+	const port = typeof address === "object" && address !== null ? address.port : 0;
+	log(`hex-annotations: serving on http://127.0.0.1:${port}`);
+	return {
+		port,
+		close: () =>
+			new Promise<void>((resolve) => {
+				server.close(() => resolve());
+				server.closeAllConnections();
+			}),
+	};
+}

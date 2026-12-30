@@ -1,6 +1,7 @@
-// The reader for Hex annotation bundles on this Mac: the `.hexannotation` folders Hex Annotate writes under
+// The reader for Hex annotation bundles on this machine: the `.hexannotation` folders Hex Annotate writes under
 // `~/Library/Application Support/hex/annotations`. Nothing here is long-running: each call reads the bundle it
-// names and returns; nothing is written.
+// names and returns; nothing is written. `readRemote` and `listRemote` (Client mode) ask an annotations server —
+// a Pi in Server mode, through execonnect — for the same answers.
 
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -9,20 +10,12 @@ import type { HexImage, HexKeyframe, HexList, HexListRow, HexMark, HexRead } fro
 
 const SUFFIX = ".hexannotation";
 
-/** Where Hex keeps its annotations on this Mac; `HEX_ANNOTATIONS_DIR` overrides it (for tests). */
+/** Where Hex keeps its annotations on this machine. */
 export function annotationsDir(): string {
-	return (
-		process.env.HEX_ANNOTATIONS_DIR || path.join(homedir(), "Library", "Application Support", "hex", "annotations")
-	);
+	return path.join(homedir(), "Library", "Application Support", "hex", "annotations");
 }
 
-/** The URL in `HEX_ANNOTATIONS_URL` (an execonnect endpoint): unset → none, read this machine's folder. */
-function envUrl(): string | undefined {
-	const url = process.env.HEX_ANNOTATIONS_URL?.trim();
-	return url === undefined || url === "" ? undefined : url.replace(/\/+$/, "");
-}
-
-/** One JSON answer from a remote annotations server; a failure names the server and its message. */
+/** One JSON answer from an annotations server; a failure names the server and its message. */
 async function remoteAnswer<T>(url: URL): Promise<T> {
 	let response: Response;
 	try {
@@ -153,20 +146,8 @@ async function imageOf(bundle: string, relative: string, name: string): Promise<
  * Reads one annotation: the summary, the marks and keyframes, and the images — the contact sheet, then the
  * full-resolution keyframe of each frame number given.
  */
-export async function readAnnotation(
-	input = "latest",
-	frames: readonly number[] = [],
-	dir = annotationsDir(),
-	remote: string | undefined = envUrl(),
-): Promise<HexRead> {
-	if (remote !== undefined) {
-		const url = new URL(`${remote}/read`);
-		url.searchParams.set("annotation", input);
-		if (frames.length > 0) url.searchParams.set("frames", frames.join(","));
-		const read = await remoteAnswer<HexRead>(url);
-		if (!Array.isArray(read.images)) throw new Error(`hex-annotations: remote ${remote} answered no read`);
-		return read;
-	}
+export async function readAnnotation(input = "latest", frames: readonly number[] = []): Promise<HexRead> {
+	const dir = annotationsDir();
 	const bundle = await resolveBundle(input, dir);
 	const manifest = await readManifest(bundle);
 	const base = path.basename(bundle);
@@ -226,20 +207,9 @@ export async function readAnnotation(
 	};
 }
 
-/** Lists the newest annotations, newest first. */
-export async function listAnnotations(
-	limit = 10,
-	dir = annotationsDir(),
-	remote: string | undefined = envUrl(),
-): Promise<HexList> {
-	if (remote !== undefined) {
-		const url = new URL(`${remote}/list`);
-		url.searchParams.set("limit", String(limit));
-		const listed = await remoteAnswer<HexList>(url);
-		if (!Array.isArray(listed.annotations)) throw new Error(`hex-annotations: remote ${remote} answered no list`);
-		return listed;
-	}
-	const root = await rootOf(dir);
+/** Lists the newest annotations on this machine, newest first. */
+export async function listAnnotations(limit = 10): Promise<HexList> {
+	const root = await rootOf(annotationsDir());
 	const names = await bundleNames(root);
 	const annotations: HexListRow[] = [];
 	for (const name of names.slice(0, limit)) {
@@ -265,4 +235,23 @@ export async function listAnnotations(
 		});
 	}
 	return { annotations };
+}
+
+/** Reads one annotation from an annotations server at `server` (Client mode): the same answer as `readAnnotation`. */
+export async function readRemote(server: string, input = "latest", frames: readonly number[] = []): Promise<HexRead> {
+	const url = new URL(`${server.replace(/\/+$/, "")}/read`);
+	url.searchParams.set("annotation", input);
+	if (frames.length > 0) url.searchParams.set("frames", frames.join(","));
+	const read = await remoteAnswer<HexRead>(url);
+	if (!Array.isArray(read.images)) throw new Error(`hex-annotations: remote ${server} answered no read`);
+	return read;
+}
+
+/** Lists the newest annotations from an annotations server at `server` (Client mode): the same answer as `listAnnotations`. */
+export async function listRemote(server: string, limit = 10): Promise<HexList> {
+	const url = new URL(`${server.replace(/\/+$/, "")}/list`);
+	url.searchParams.set("limit", String(limit));
+	const listed = await remoteAnswer<HexList>(url);
+	if (!Array.isArray(listed.annotations)) throw new Error(`hex-annotations: remote ${server} answered no list`);
+	return listed;
 }

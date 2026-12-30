@@ -15,13 +15,23 @@ export const messages = hexAnnotationsPlugin.messages({
 		// Its ticks (`contract.ts`).
 		tickRead: "Read",
 		tickEdit: "Edit",
-		// Its source thing's Settings part (`source-settings.tsx`): where the reader gets the annotations.
+		// Its source thing's Settings part (`source-settings.tsx`): the mode, the client's URL, the server's status.
 		sourceTitle: "Hex annotations source",
 		sourceNote:
-			"Where the reader gets the captures. Empty: this machine's folder (~/Library/Application Support/hex/annotations). A URL: an annotations server, for example an execonnect endpoint.",
+			"Local: read this machine's folder (~/Library/Application Support/hex/annotations). Server: serve this machine's captures to remote Pis through execonnect. Client: read the URL of a Server mode Pi.",
+		mode: "Mode",
+		modeLocal: "Local — this machine's folder",
+		modeServer: "Server — serve to remote Pis (execonnect)",
+		modeClient: "Client — read from a URL",
 		sourceUrl: "Annotations URL",
-		sourceLocal: "Reading this machine's folder.",
-		sourceRemote: (url: string) => `Reading from ${url}.`,
+		sourceUrlPlaceholder: "https://hex-annotations.int.exe.xyz",
+		status: "Status",
+		statusOff: "Not serving.",
+		statusStarting: "Setting up…",
+		statusOnline: "Online.",
+		statusError: (problem: string) => `Error: ${problem}`,
+		serverUrl: (url: string) => `Remote Pis (Client mode) use ${url}.`,
+		serverAttach: (name: string) => `Attach each VM on exe.dev: ssh exe.dev integrations attach ${name} vm:<vm>`,
 		save: "Save",
 		notUrl:
 			"Not a URL: use http:// or https:// with a host and no path (for example https://hex-annotations.int.exe.xyz).",
