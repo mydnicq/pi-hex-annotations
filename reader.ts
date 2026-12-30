@@ -1,5 +1,5 @@
 // The reader for Hex annotation bundles on the machine where Pi runs: the `.hexannotation` folders Hex Annotate
-// writes under `~/Library/Application Support/hex/annotations` (macOS; Hex runs only there). It is a raw proxy:
+// writes under Hex's annotations folder (~/Library/Application Support/hex/annotations on macOS). It is a raw proxy:
 // summary.md verbatim, annotation.json verbatim (parsed) and the images (the contact sheet and the keyframes), base64.
 // Nothing here is long-running: each call reads the bundle it names and returns; nothing is written. `readRemote`
 // (Client mode) asks an annotations server — a Pi in Server mode, through execonnect — for the same answer.

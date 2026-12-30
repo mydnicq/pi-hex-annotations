@@ -42,7 +42,7 @@ export const HexRead = obj({
 export type HexRead = Static<typeof HexRead>;
 
 /**
- * The Hex annotations on the Mac where Hex runs, for a session's agents (held by session workers only, admitted with their
+ * The Hex annotations on the machine where Hex runs, for a session's agents (held by session workers only, admitted with their
  * session): `read` answers one annotation — the raw proxy of its bundle.
  */
 export const HexAnnotations = hexAnnotationsPlugin.remote("annotations", {

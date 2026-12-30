@@ -5,9 +5,10 @@ any session's agents, wherever the session itself works.
 
 ## What is Hex?
 
-[**Hex**](https://anoma.ly/hex/) (Hex Annotate) is a macOS app that records your screen while you talk, click and draw
-on it. Each capture is a `.hexannotation` folder under `~/Library/Application Support/hex/annotations` on the Mac
-where Hex runs: `summary.md`, `annotation.json`, a contact sheet, keyframes.
+[**Hex**](https://anoma.ly/hex/) (Hex Annotate) is an app you can install on any computer. It records your screen
+while you talk, click and draw on it, and writes each capture as a `.hexannotation` folder under Hex's annotations
+folder (`~/Library/Application Support/hex/annotations` on macOS) on the machine where Hex runs: `summary.md`,
+`annotation.json`, a contact sheet, keyframes.
 
 This plugin gives Pi's agents one tool, `hex_annotations__tools__read`, behind the `hex_annotations__tools`
 namespace:
@@ -35,6 +36,8 @@ has the mode:
 Only an Admin (the owner) can change the mode or the URL. The reader follows the saved setting from the next call on.
 
 ## Server mode and execonnect
+
+![Server mode topology: the Client mode Pi calls the exe.dev integration; exe.dev injects the bearer token; the execonnect tunnel reaches the Server mode Pi's loopback HTTP server; the reader answers summary.md, annotation.json and the images](docs/topology.svg)
 
 In Server mode the plugin does the setup on its own; nothing is registered on the system (no LaunchAgent, no systemd
 unit, no separate install):
@@ -97,7 +100,7 @@ That deletes the External Connection and the integrations it backs (including th
 ## Requirements
 
 - Pi Roam (Node 26.15.1+).
-- **Local** and **Server** modes need macOS with [Hex](https://anoma.ly/hex/) installed (Hex runs only on macOS).
+- **Local** and **Server** modes need [Hex](https://anoma.ly/hex/) installed on the same machine as Pi.
 - **Client** mode works on any Pi: it only calls a Server mode Pi's URL.
 - Server mode runs `ssh exe.dev` as the user running Pi (your own exe.dev SSH access).
 

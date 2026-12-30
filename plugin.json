@@ -3,5 +3,5 @@
 	"name": "hex-annotations",
 	"version": "0.6.0",
 	"title": "Hex annotations",
-	"description": "Reads the Hex screen annotations captured on the Mac where Hex runs (the [hex-annotate …] messages): summary, marks, contact sheet and frames, for any session's agents."
+	"description": "Reads the Hex screen annotations captured on the machine where Hex runs (the [hex-annotate …] messages): the raw bundle — summary.md, annotation.json and the images — for any session's agents."
 }
