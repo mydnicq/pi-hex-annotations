@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0]
+
+- Security and portability review fixes: bearer token on the loopback server (`0600` file; exe.dev injects it with
+  `--bearer`), execonnect pinned to one release with its sha256 checked on every start, per-machine exe.dev names
+  (`hex-annotations-<host>`; the Client URL is `https://hex-annotations-<host>.int.exe.xyz`), generic errors and a
+  relative `path`, symlink-safe image reads with an extension whitelist and a size cap, Client answer limits and
+  `http://` only for loopback, restart backoff, `0700` data dirs, short status text (details to the log), a serial
+  guard on Server mode start/stop.
+- Texts say "the Mac where Hex runs" (Client mode may run on Linux). README: Security section, requirements, cleanup.
+- LICENSE (MIT); `license` and `repository` in package.json.
+
 ## [0.5.0]
 
 - The reader is a raw proxy: `read` answers `{ id, path, summary, annotation, images }` — summary.md verbatim,

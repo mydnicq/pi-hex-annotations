@@ -1,7 +1,7 @@
 // The Hex annotations plugin's kinds: the tools kind (`hex-annotations.tools`: whether a session's agents get the Hex
-// annotations tools, one switch each; the plugin seeds one in Pi) and the source kind (`hex-annotations.source`: the
-// mode — local folder, server through execonnect, or client of a URL — the client's URL and the server's status; the
-// plugin seeds its one thing in Pi). Data only: every facet imports it.
+// annotations tool; the plugin seeds one in Pi) and the source kind (`hex-annotations.source`: the mode — local
+// folder, server through execonnect, or client of a URL — the client's URL and the server's status; the plugin seeds
+// its one thing in Pi). Data only: every facet imports it.
 
 import { type IdOf, method, obj, oneOf, str, viewer } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
@@ -29,28 +29,24 @@ export const HEX_STATUSES = ["off", "starting", "online", "error"] as const;
 export type HexStatus = (typeof HEX_STATUSES)[number];
 export const HexStatus = oneOf(...HEX_STATUSES);
 
-/** The client's URL of an annotations server (a Server mode Pi, like https://hex-annotations.int.exe.xyz); "" none. */
+/** The client's URL of an annotations server (a Server mode Pi, like https://hex-annotations-my-mac.int.exe.xyz); "" none. */
 export const SourceUrl = str({ max: 500 });
 
 /** The HTTP answers' `api` version (the loopback server and a Client mode Pi read the same answers). */
 export const HEX_API = 2;
 
-/** The execonnect names this plugin uses on exe.dev: the External Connection and the HTTP proxy integration, and the endpoint. */
-export const HEX_CONNECTION = "hex-annotations";
-export const HEX_INTEGRATION = "hex-annotations";
+/** The execonnect endpoint name this plugin uses on exe.dev. */
 export const HEX_ENDPOINT = "annotations";
 
-/** How a Client mode Pi addresses a Server mode Pi: the HTTP proxy integration's internal address. */
-export const HEX_INTEGRATION_URL = `https://${HEX_INTEGRATION}.int.exe.xyz`;
-
 /**
- * The Hex annotations source thing, one in Pi (seeded when the kind registers, fixed there): the mode (`local` reads this
- * machine's folder; `server` serves it to remote Pis through execonnect; `client` reads the URL of a server), the
- * client's URL (`url`) and the server's status (`status`, `problem`). Read at Viewer; Edit is Admin's.
+ * The Hex annotations source thing, one in Pi (seeded when the kind registers, fixed there): the mode (`local` reads
+ * this machine's folder; `server` serves it to remote Pis through execonnect; `client` reads the URL of a server),
+ * the client's URL (`url`), the server's status (`status`, `problem`) and its integration URL (`serveUrl`, for
+ * Client mode Pis). Read at Viewer; Edit is Admin's.
  */
 export const HexSourceKind = hexAnnotationsPlugin.thing("source", {
 	version: 1,
-	state: { mode: HexMode, url: SourceUrl, status: HexStatus, problem: str() },
+	state: { mode: HexMode, url: SourceUrl, status: HexStatus, problem: str(), serveUrl: str() },
 	methods: {
 		/** Sets the mode: local, server or client. */
 		setMode: method(obj({ mode: HexMode }), HexMode),
@@ -58,7 +54,11 @@ export const HexSourceKind = hexAnnotationsPlugin.thing("source", {
 		setUrl: method(obj({ url: SourceUrl }), SourceUrl),
 	},
 	ticks: {
-		read: { label: messages.message("tickRead"), gives: ["mode", "url", "status", "problem"], atLeast: viewer },
+		read: {
+			label: messages.message("tickRead"),
+			gives: ["mode", "url", "status", "problem", "serveUrl"],
+			atLeast: viewer,
+		},
 		edit: { label: messages.message("tickEdit"), gives: ["read", "setMode", "setUrl"] },
 	},
 	input: obj({}),

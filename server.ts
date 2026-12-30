@@ -1,13 +1,13 @@
-// The Hex annotations plugin on the server: the `HexAnnotations` remote the agents' tools call, the tools kind's
+// The Hex annotations plugin on the server: the `HexAnnotations` remote the agents' tool calls, the tools kind's
 // switches (`serveToolSwitches`) and the source thing over its store (the mode, the client's URL and the server's
 // status). All live in the Pi's server process; the reader is called per tool call, and nothing runs between calls.
 //
 // The source's mode: `local` reads this machine's folder; `server` reads it too and serves it to remote Pis — a
-// loopback HTTP server on a free port, and execonnect (a child process: the tunnel to exe.dev, its External
-// Connection, endpoint and HTTP proxy integration set up through `ssh exe.dev`); `client` reads the URL of a
-// Server mode Pi.
+// loopback HTTP server on a free port behind a bearer token, and execonnect (a child process: the tunnel to exe.dev,
+// its External Connection, endpoint and HTTP proxy integration set up through `ssh exe.dev`); `client` reads the URL
+// of a Server mode Pi.
 
-import { mkdir } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import path from "node:path";
 import {
 	allow,
@@ -31,6 +31,8 @@ import {
 	ensureEnrolled,
 	ensureIntegration,
 	execonnectBinary,
+	namesOf,
+	serverToken,
 	startTunnel,
 	type Tunnel,
 } from "./execonnect.ts";
@@ -47,27 +49,41 @@ const HexSwitches = hexAnnotationsPlugin.thingValue(HexToolsKind, "switches", {
 	migrate: (old) => (Array.isArray(old) ? old.filter((each) => each === "read" || each === "manage") : []),
 });
 
-/** What the source document holds: its mode, the client's URL, the server's status. */
-type SourceState = { mode: HexMode; url: string; status: HexStatus; problem: string };
+/** What the source document holds: its mode, the client's URL, the server's status and its integration URL. */
+type SourceState = {
+	mode: HexMode;
+	url: string;
+	status: HexStatus;
+	problem: string;
+	serveUrl: string;
+};
 
-/** The stored source: the mode, the client's URL and the server's status; one document in Pi. */
+/** The stored source: the mode, the client's URL and the server's status; one document in Pi (version 2: serveUrl). */
 const SourceStored = hexAnnotationsPlugin.document("state", {
-	schema: obj({ mode: HexMode, url: SourceUrl, status: HexStatus, problem: str() }),
-	version: 1,
+	schema: obj({ mode: HexMode, url: SourceUrl, status: HexStatus, problem: str(), serveUrl: str() }),
+	version: 2,
 	persist: true,
 	checkpointWhen: () => true,
-	initial: (): SourceState => ({ mode: "local", url: "", status: "off", problem: "" }),
+	initial: (): SourceState => ({ mode: "local", url: "", status: "off", problem: "", serveUrl: "" }),
+	migrate: (old): SourceState => ({
+		mode: old.mode === "server" || old.mode === "client" ? old.mode : "local",
+		url: typeof old.url === "string" ? old.url : "",
+		status: "off",
+		problem: "",
+		serveUrl: "",
+	}),
 });
 
 /** The source store: what the source thing shows and changes, and what the reader follows. */
 const HexSourceStore = hexAnnotationsPlugin.local("source-store", {
-	version: 2,
+	version: 3,
 	params: {},
 	members: {
 		mode: HexMode,
 		url: SourceUrl,
 		status: HexStatus,
 		problem: str(),
+		serveUrl: str(),
 		setMode: method(obj({ mode: HexMode }), HexMode),
 		setUrl: method(obj({ url: SourceUrl }), SourceUrl),
 	},
@@ -103,8 +119,11 @@ function workerOnly(_params: object, principal: PiRoamPrincipal) {
 	);
 }
 
-/** What Server mode runs while it is on: its stop. */
-type Serving = { stop(): Promise<void> };
+/** What Server mode runs while it is on: the URL client Pis use, and its stop. */
+type Serving = { readonly url: string; stop(): Promise<void> };
+
+/** The shortest clear text of a failure for the Settings status (the full text goes to the log). */
+const short = (detail: string): string => detail.split("\n")[0].slice(0, 200);
 
 /** Serves the source store (with Server mode's engine) and the source thing over it. */
 function serveSource(host: FacetHost<PiRoamPrincipal>): void {
@@ -115,17 +134,30 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 		const mode = self.derive([stored], ([{ mode }]) => mode);
 
 		let serving: Serving | undefined;
+		let generation = 0;
+		let closed = false;
+
 		const stopServing = async () => {
 			const live = serving;
 			serving = undefined;
-			if (live !== undefined) await live.stop();
+			if (live !== undefined) await live.stop().catch(() => undefined);
 		};
 
-		const setState = async (status: HexStatus, problem: string, ctx: Ctx<PiRoamPrincipal>) => {
-			if (stored.value.status === status && stored.value.problem === problem) return;
+		const setState = async (
+			patch: { status?: HexStatus; problem?: string; serveUrl?: string },
+			ctx: Ctx<PiRoamPrincipal>,
+		) => {
+			const now = stored.value;
+			const next = {
+				status: patch.status ?? now.status,
+				problem: patch.problem ?? now.problem,
+				serveUrl: patch.serveUrl ?? now.serveUrl,
+			};
+			if (next.status === now.status && next.problem === now.problem && next.serveUrl === now.serveUrl) return;
 			await stored.change((draft) => {
-				draft.status = status;
-				draft.problem = problem;
+				draft.status = next.status;
+				draft.problem = next.problem;
+				draft.serveUrl = next.serveUrl;
 			}, ctx);
 		};
 
@@ -133,6 +165,8 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 		self.open(
 			async () => ({}),
 			async () => {
+				closed = true;
+				generation += 1;
 				await stopServing();
 			},
 		);
@@ -143,19 +177,26 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 			const next = call.value;
 			if (next === applied) return;
 			applied = next;
+			const mine = ++generation;
 			await stopServing();
 			if (next !== "server") {
-				await setState("off", "", ctx);
+				await setState({ status: "off", problem: "", serveUrl: "" }, ctx).catch(() => undefined);
 				return;
 			}
 			try {
-				await setState("starting", "", ctx);
-				serving = await startServing(runtime.value.dataDir, log);
-				await setState("online", "", ctx);
+				await setState({ status: "starting", problem: "", serveUrl: namesOf().url }, ctx).catch(() => undefined);
+				const started = await startServing(runtime.value.dataDir, log);
+				if (mine !== generation || closed) {
+					await started.stop().catch(() => undefined);
+					return;
+				}
+				serving = started;
+				await setState({ status: "online", problem: "", serveUrl: started.url }, ctx).catch(() => undefined);
 			} catch (error) {
-				const problem = error instanceof Error ? error.message : String(error);
-				log(`hex-annotations: Server mode failed: ${problem}`);
-				await setState("error", problem, ctx);
+				if (mine !== generation || closed) return;
+				const detail = error instanceof Error ? error.message : String(error);
+				log(`hex-annotations: Server mode failed: ${detail}`);
+				await setState({ status: "error", problem: short(detail) }, ctx).catch(() => undefined);
 			}
 		});
 
@@ -164,6 +205,7 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 			url: self.derive([stored], ([{ url }]) => url),
 			status: self.derive([stored], ([{ status }]) => status),
 			problem: self.derive([stored], ([{ problem }]) => problem),
+			serveUrl: self.derive([stored], ([{ serveUrl }]) => serveUrl),
 			setMode: async ({ mode: value }, ctx) => {
 				await stored.change((draft) => {
 					draft.mode = value;
@@ -173,7 +215,7 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 			setUrl: async ({ url }, ctx) => {
 				const clean = sourceUrlOf(url);
 				if (clean === undefined)
-					throw invalid("args", `hex-annotations: ${JSON.stringify(url)} is no http(s) URL`, {
+					throw invalid("args", `hex-annotations: ${JSON.stringify(url)} is no annotations URL`, {
 						message: messages.message("notUrl"),
 					});
 				await stored.change((draft) => {
@@ -191,6 +233,7 @@ function serveSource(host: FacetHost<PiRoamPrincipal>): void {
 				url: () => store.url,
 				status: () => store.status,
 				problem: () => store.problem,
+				serveUrl: () => store.serveUrl,
 				setMode: (args, ctx) => store.setMode(args, ctx),
 				setUrl: (args, ctx) => store.setUrl(args, ctx),
 			};
@@ -203,24 +246,29 @@ async function startServing(dataDir: string, log: (line: string) => void): Promi
 	const dir = path.join(dataDir, "hex-annotations");
 	const binDir = path.join(dir, "bin");
 	const stateDir = path.join(dir, "execonnect");
-	await mkdir(binDir, { recursive: true, mode: 0o700 });
-	await mkdir(stateDir, { recursive: true, mode: 0o700 });
+	for (const each of [dir, binDir, stateDir]) {
+		await mkdir(each, { recursive: true, mode: 0o700 });
+		await chmod(each, 0o700).catch(() => undefined);
+	}
 
-	const served = await serveAnnotations(log);
+	const names = namesOf();
+	const token = await serverToken(dir);
+	const served = await serveAnnotations(log, token);
 	let tunnel: Tunnel | undefined;
 	try {
 		const binary = await execonnectBinary(binDir, log);
 		tunnel = startTunnel(binary, stateDir, log);
-		await ensureEnrolled(tunnel, log);
-		await ensureEndpoint(tunnel, served.port);
-		await ensureIntegration(log);
+		await ensureEnrolled(names, tunnel, log);
+		await ensureEndpoint(names, tunnel, served.port);
+		await ensureIntegration(names, token, log);
 	} catch (error) {
-		if (tunnel !== undefined) await tunnel.stop();
-		await served.close();
+		if (tunnel !== undefined) await tunnel.stop().catch(() => undefined);
+		await served.close().catch(() => undefined);
 		throw error;
 	}
 	const running = tunnel;
 	return {
+		url: names.url,
 		stop: async () => {
 			await running.stop();
 			await served.close();
@@ -228,7 +276,7 @@ async function startServing(dataDir: string, log: (line: string) => void): Promi
 	};
 }
 
-/** `typed` as an annotations URL: http or https, no user, path, query or fragment; "" clears it. */
+/** `typed` as an annotations URL: https (or http for loopback only), no user, path, query or fragment; "" clears it. */
 function sourceUrlOf(typed: string): string | undefined {
 	const textValue = typed.trim();
 	if (textValue === "") return "";
@@ -238,7 +286,11 @@ function sourceUrlOf(typed: string): string | undefined {
 	} catch {
 		return undefined;
 	}
-	if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+	if (url.protocol === "http:") {
+		if (url.hostname !== "127.0.0.1" && url.hostname !== "localhost" && url.hostname !== "[::1]") return undefined;
+	} else if (url.protocol !== "https:") {
+		return undefined;
+	}
 	if (url.username !== "" || url.password !== "") return undefined;
 	if (url.pathname !== "/" || url.search !== "" || url.hash !== "") return undefined;
 	return url.origin;

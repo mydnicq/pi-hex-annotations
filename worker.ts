@@ -1,6 +1,6 @@
 // The Hex annotations tool on a session's worker: `hex_annotations__tools__read`, behind code mode in the namespace
 // `hex_annotations__tools`, while its switch is on; the kind's own make, config and switch tools stay in its namespace.
-// `read` is how a `[hex-annotate …]` message reaches the annotation on this Mac: the session may work on another
+// `read` is how a `[hex-annotate …]` message reaches the annotation on the Mac where Hex runs: the session may work on another
 // machine, where the folders are not.
 
 import { defineFacet, described, obj, str } from "@earendil-works/pi-roam/v1";
@@ -12,12 +12,12 @@ import { HEX_READ } from "./tool-names.ts";
 
 /** The namespace's one line in every request's `codemode` section. */
 export const HEX_DESCRIPTION =
-	"Hex annotations: screen captures Hex recorded on this Mac (the [hex-annotate …] messages).";
+	"Hex annotations: screen captures Hex recorded on the Mac where Hex runs (the [hex-annotate …] messages).";
 
 /** The how-to behind `api("hex_annotations__tools")`: what the tool of the namespace needs. */
 export const HEX_INSTRUCTIONS =
 	"A message whose header is [hex-annotate <duration> · <app> “<title>” · <path>.hexannotation] is a Hex Annotate " +
-	"capture on this Mac. Read the path from the header with tools.hex_annotations__tools__read({ path }): the " +
+	"capture on the Mac where Hex runs. Read the path from the header with tools.hex_annotations__tools__read({ path }): the " +
 	"answer is the raw bundle — summary (summary.md, verbatim), annotation (annotation.json as Hex wrote it: " +
 	'transcript, marks, keyframes, autocrop, …) and images ({ type: "image", name, mimeType, data } blocks: the ' +
 	"contact sheet and the keyframes) — call image(block) for each to look at them. The summary's #N numbers are the " +
@@ -38,7 +38,7 @@ function readTool() {
 	return defineTool({
 		name: HEX_READ,
 		description:
-			"Reads one Hex annotation captured on this Mac: the bundle at `path` — the .hexannotation path from the " +
+			"Reads one Hex annotation captured on the Mac where Hex runs: the bundle at `path` — the .hexannotation path from the " +
 			"[hex-annotate …] message. Answers the raw bundle: `{ id, path, summary, annotation, images }`. " +
 			"`summary` is summary.md verbatim; `annotation` is annotation.json verbatim (transcript, marks, keyframes, " +
 			"autocrop, …); `images` are base64 image blocks — the contact sheet and the keyframes. Call " +

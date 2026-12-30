@@ -15,11 +15,11 @@ import {
 	ValueRow,
 } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
-import { HEX_INTEGRATION, HEX_INTEGRATION_URL, HEX_MODES, type HexMode, type HexSourceKind } from "./contract.ts";
+import { HEX_MODES, type HexMode, type HexSourceKind } from "./contract.ts";
 import { messages } from "./messages.ts";
 
 /** What the part reads: its registration's `read` (`web.tsx`). */
-export const SOURCE_READ = ["mode", "url", "status", "problem"] as const;
+export const SOURCE_READ = ["mode", "url", "status", "problem", "serveUrl"] as const;
 
 const MODE_MESSAGE: Record<HexMode, "modeLocal" | "modeServer" | "modeClient"> = {
 	local: "modeLocal",
@@ -29,7 +29,7 @@ const MODE_MESSAGE: Record<HexMode, "modeLocal" | "modeServer" | "modeClient"> =
 
 /** The annotations source: its mode, the client's URL and the server's status. */
 export function SourceSettings({ held, readOnly }: ThingSettingsProps<typeof HexSourceKind, typeof SOURCE_READ>) {
-	const { mode, url, status, problem } = held.data;
+	const { mode, url, status, problem, serveUrl } = held.data;
 	const edit = readOnly ? undefined : held.can.edit;
 	const { t } = useMessages(messages);
 	const action = useAction(held);
@@ -112,8 +112,12 @@ export function SourceSettings({ held, readOnly }: ThingSettingsProps<typeof Hex
 			{mode === "server" ? (
 				<>
 					{edit === undefined ? null : <RowNote>{statusText}</RowNote>}
-					<RowNote>{t("serverUrl", HEX_INTEGRATION_URL)}</RowNote>
-					<RowNote>{t("serverAttach", HEX_INTEGRATION)}</RowNote>
+					{serveUrl === "" ? null : (
+						<>
+							<RowNote>{t("serverUrl", serveUrl)}</RowNote>
+							<RowNote>{t("serverAttach", serveUrl.replace(/^https:\/\//, "").split(".")[0])}</RowNote>
+						</>
+					)}
 				</>
 			) : null}
 			<ErrorLine text={action.error} />

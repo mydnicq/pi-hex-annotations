@@ -1,14 +1,15 @@
-// The execonnect side of Server mode: the execonnect binary (its GitHub release, sha256-checked against the release's
-// checksums.txt, kept in the plugin's data directory), the child process that holds the tunnel to exe.dev, and the
-// idempotent setup on exe.dev through `ssh exe.dev`: the External Connection `hex-annotations`, its enroll token,
-// the endpoint `annotations` and the HTTP proxy integration `hex-annotations` with no auth and no attachment
-// (attach each VM by hand: `ssh exe.dev integrations attach hex-annotations vm:<vm>`).
+// The execonnect side of Server mode: the execonnect binary (one pinned release, its sha256 checked on every start),
+// the child process that holds the tunnel to exe.dev, the loopback bearer token, and the idempotent setup on exe.dev
+// through `ssh exe.dev`: the External Connection and the HTTP proxy integration `hex-annotations-<host>` (this
+// machine's name), its one-time enroll token, and the endpoint `annotations` with the bearer token exe.dev injects. No
+// attachment: attach each VM by hand (`ssh exe.dev integrations attach <name> vm:<vm>`).
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
-import { HEX_CONNECTION, HEX_ENDPOINT, HEX_INTEGRATION } from "./contract.ts";
+import { HEX_ENDPOINT } from "./contract.ts";
 
 /** Exit status and both streams' text of a command. */
 export type Run = { readonly ok: boolean; readonly out: string };
@@ -24,11 +25,45 @@ const parseJson = (raw: string): unknown => {
 		return undefined;
 	}
 };
+/** The first line of a command's output, at most 200 characters: for an error message. */
+const brief = (out: string): string => out.split("\n")[0].slice(0, 200);
 
-/** Runs `command args…`, answering its exit status and text; rejects only when it cannot start. */
-function run(command: string, args: readonly string[], timeoutMs: number): Promise<Run> {
+/** The execonnect release this plugin runs (boldsoftware/exe.dev, tag `execonnect/<version>`). */
+export const EXECONNECT_VERSION = "v0.21.940775065";
+
+/** The sha256 of each execonnect asset of that release (its checksums.txt). */
+const EXECONNECT_SHA256: Record<string, string> = {
+	"execonnect-darwin-amd64": "1cdb42b5d49615c4413fce86f3833933f5eaf64c57b7dd6ff9de352cb1c3fdf6",
+	"execonnect-darwin-arm64": "8dee19803bcec3cf5beb3a5533db745fb150957c39305db9323c5d9fb39d8e4f",
+	"execonnect-linux-amd64": "c40e71c49f67acb4b2718470bb90552d7fa4de343a73f36daf05c16cf89deed5",
+	"execonnect-linux-arm64": "3b576d936619088707bca4bf226983314a17ac12c8270160b608b1d0ada998dd",
+};
+
+/** The exe.dev names of this machine's Server mode: `hex-annotations-<host>`, endpoint `annotations`. */
+export type Names = {
+	readonly connection: string;
+	readonly integration: string;
+	readonly endpoint: string;
+	readonly url: string;
+};
+
+/** This machine's exe.dev names: `hex-annotations-<host>` (a DNS label from the host name), endpoint `annotations`. */
+export function namesOf(): Names {
+	const host =
+		hostname()
+			.toLowerCase()
+			.replace(/\..*$/, "")
+			.replace(/[^a-z0-9]+/g, "-")
+			.replace(/^-+|-+$/g, "")
+			.slice(0, 24) || "pi";
+	const integration = `hex-annotations-${host}`;
+	return { connection: integration, integration, endpoint: HEX_ENDPOINT, url: `https://${integration}.int.exe.xyz` };
+}
+
+/** Runs `command args…` (with `input` on its stdin, when given), answering its exit status and text. */
+function run(command: string, args: readonly string[], timeoutMs: number, input?: string): Promise<Run> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
 		let out = "";
 		const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
 		child.stdout.on("data", (chunk: Buffer) => {
@@ -45,12 +80,15 @@ function run(command: string, args: readonly string[], timeoutMs: number): Promi
 			clearTimeout(timer);
 			resolve({ ok: code === 0, out: out.trim() });
 		});
+		child.stdin.on("error", () => undefined);
+		if (input !== undefined) child.stdin.write(input);
+		child.stdin.end();
 	});
 }
 
-/** `ssh exe.dev <args…>`: the exe.dev CLI as the person's SSH setup reaches it. */
-function sshExeDev(args: readonly string[]): Promise<Run> {
-	return run("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "exe.dev", ...args], 90000);
+/** `ssh exe.dev <args…>` (with `input` on stdin): the exe.dev CLI as the person's SSH setup reaches it. */
+function sshExeDev(args: readonly string[], input?: string): Promise<Run> {
+	return run("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "exe.dev", ...args], 90000, input);
 }
 
 /** The execonnect asset for this machine: `execonnect-<os>-<arch>`. */
@@ -68,69 +106,76 @@ async function fetchBytes(url: string): Promise<Buffer> {
 	return Buffer.from(await response.arrayBuffer());
 }
 
-const RELEASES_URL = "https://api.github.com/repos/boldsoftware/exe.dev/releases?per_page=100";
-
 /**
- * The execonnect binary for this machine in `dir`: the newest GitHub release of execonnect (`execonnect/v…`), its
- * sha256 checked against the release's checksums.txt. Kept with its tag across starts; downloaded when missing.
+ * The execonnect binary for this machine in `dir`: the pinned release's asset, its sha256 checked against the pinned
+ * value (also for the cached binary on every start). Downloaded only when missing or not matching.
  */
 export async function execonnectBinary(dir: string, log: (line: string) => void): Promise<string> {
+	const asset = assetOf();
+	const want = EXECONNECT_SHA256[asset];
+	if (want === undefined) throw new Error(`hex-annotations: no execonnect build pinned for ${asset}`);
 	const binary = path.join(dir, "execonnect");
 	const stamp = path.join(dir, "execonnect.version");
-	const asset = assetOf();
 
-	const releases = parseJson((await fetchBytes(RELEASES_URL)).toString("utf8"));
-	if (!Array.isArray(releases)) throw new Error("hex-annotations: GitHub answered no release list");
-	const release = releases.map(rec).find((each) => text(each.tag_name).startsWith("execonnect/v"));
-	if (release === undefined) throw new Error("hex-annotations: no execonnect release found");
-	const tag = text(release.tag_name);
-	const assets = Array.isArray(release.assets) ? release.assets.map(rec) : [];
-	const urlOf = (name: string) => text(assets.find((each) => text(each.name) === name)?.browser_download_url);
-	const assetUrl = urlOf(asset);
-	const checksumsUrl = urlOf("checksums.txt");
-	if (assetUrl === "" || checksumsUrl === "")
-		throw new Error(`hex-annotations: release ${tag} has no ${asset} or checksums.txt`);
-
+	const cached = await readFile(binary).catch(() => undefined);
 	const have = await readFile(stamp, "utf8").catch(() => "");
-	const present = await readFile(binary).then(
-		() => true,
-		() => false,
-	);
-	if (have === tag && present) return binary;
+	if (
+		cached !== undefined &&
+		have.trim() === EXECONNECT_VERSION &&
+		createHash("sha256").update(cached).digest("hex") === want
+	)
+		return binary;
 
-	log(`hex-annotations: downloading execonnect ${tag} (${asset})`);
-	const checksums = (await fetchBytes(checksumsUrl)).toString("utf8");
-	const line = checksums.split("\n").find((each) => each.trim().split(/\s+/)[1] === asset);
-	const want = text(line?.trim().split(/\s+/)[0]);
-	if (want === "") throw new Error(`hex-annotations: ${tag}'s checksums.txt has no ${asset}`);
-	const bytes = await fetchBytes(assetUrl);
+	log(`hex-annotations: downloading execonnect ${EXECONNECT_VERSION} (${asset})`);
+	const url = `https://github.com/boldsoftware/exe.dev/releases/download/execonnect/${EXECONNECT_VERSION}/${asset}`;
+	const bytes = await fetchBytes(url);
 	const got = createHash("sha256").update(bytes).digest("hex");
-	if (got !== want) throw new Error(`hex-annotations: execonnect ${tag} sha256 ${got} is not ${want}; not kept`);
+	if (got !== want) throw new Error(`hex-annotations: execonnect sha256 ${got} is not ${want}; not kept`);
 	await mkdir(dir, { recursive: true, mode: 0o700 });
+	await chmod(dir, 0o700).catch(() => undefined);
 	const temp = `${binary}.download`;
 	await writeFile(temp, bytes, { mode: 0o700 });
 	await rename(temp, binary);
-	await chmod(binary, 0o700);
-	await writeFile(stamp, tag);
+	await chmod(binary, 0o700).catch(() => undefined);
+	await writeFile(stamp, EXECONNECT_VERSION, { mode: 0o600 });
 	return binary;
+}
+
+/** The loopback server's bearer token: made once (32 random bytes, hex), kept 0600 in the plugin's data dir. */
+export async function serverToken(dir: string): Promise<string> {
+	const file = path.join(dir, "token");
+	const have = (await readFile(file, "utf8").catch(() => "")).trim();
+	if (/^[0-9a-f]{64}$/.test(have)) return have;
+	const token = randomBytes(32).toString("hex");
+	await mkdir(dir, { recursive: true, mode: 0o700 });
+	await writeFile(file, token, { mode: 0o600 });
+	await chmod(file, 0o600).catch(() => undefined);
+	return token;
 }
 
 /** The running `execonnect serve` child of Server mode: its CLI, and its stop. */
 export type Tunnel = {
 	/** Runs one execonnect CLI command against this child's control socket (`execonnect --state-dir … args`). */
-	cli(args: readonly string[]): Promise<Run>;
+	cli(args: readonly string[], input?: string): Promise<Run>;
 	/** Stops the child for good (no restart after that). */
 	stop(): Promise<void>;
 };
 
-/** Starts `execonnect --state-dir <stateDir> serve`; when it exits, starts it again after a pause. */
+/**
+ * Starts `execonnect --state-dir <stateDir> serve`. When it exits it starts again: after 3 s, doubling to 60 s while
+ * it keeps dying young, and after 8 quick failures in a row it stops trying.
+ */
 export function startTunnel(binary: string, stateDir: string, log: (line: string) => void): Tunnel {
 	let child: ChildProcess | undefined;
 	let stopping = false;
 	let restart: ReturnType<typeof setTimeout> | undefined;
+	let delay = 3000;
+	let quick = 0;
+	let startedAt = 0;
 
 	const start = () => {
 		if (stopping) return;
+		startedAt = Date.now();
 		const running = spawn(binary, ["--state-dir", stateDir, "serve"], { stdio: ["ignore", "pipe", "pipe"] });
 		child = running;
 		let buffered = "";
@@ -150,14 +195,28 @@ export function startTunnel(binary: string, stateDir: string, log: (line: string
 		running.once("exit", (code, signal) => {
 			if (child === running) child = undefined;
 			if (stopping) return;
-			log(`hex-annotations: execonnect serve exited (${code ?? signal}); starting it again`);
-			restart = setTimeout(start, 3000);
+			const lived = Date.now() - startedAt;
+			if (lived > 60000) {
+				quick = 0;
+				delay = 3000;
+			} else {
+				quick += 1;
+				delay = Math.min(delay * 2, 60000);
+			}
+			if (quick > 8) {
+				log(`hex-annotations: execonnect serve exited (${code ?? signal}) too often; not starting it again`);
+				return;
+			}
+			log(
+				`hex-annotations: execonnect serve exited (${code ?? signal}); starting it again in ${Math.round(delay / 1000)} s`,
+			);
+			restart = setTimeout(start, delay);
 		});
 	};
 	start();
 
 	return {
-		cli: (args) => run(binary, ["--state-dir", stateDir, ...args], 30000),
+		cli: (args, input) => run(binary, ["--state-dir", stateDir, ...args], 30000, input),
 		stop: async () => {
 			stopping = true;
 			if (restart !== undefined) clearTimeout(restart);
@@ -192,10 +251,10 @@ async function enrolled(tunnel: Tunnel): Promise<boolean> {
 }
 
 /**
- * Ensures the execonnect child in its state dir is enrolled: creates the External Connection on exe.dev (replacing
- * one of that name this machine is not enrolled to), enrolls with its one-time token.
+ * Ensures the execonnect child is enrolled: creates the External Connection `names.connection` on exe.dev (replacing
+ * one of that name this machine is not enrolled to), enrolls with its one-time token (over stdin, not as an argument).
  */
-export async function ensureEnrolled(tunnel: Tunnel, log: (line: string) => void): Promise<void> {
+export async function ensureEnrolled(names: Names, tunnel: Tunnel, log: (line: string) => void): Promise<void> {
 	await waitFor(
 		async () => (await tunnel.cli(["status"])).out.includes("Enrollment:"),
 		20000,
@@ -204,76 +263,85 @@ export async function ensureEnrolled(tunnel: Tunnel, log: (line: string) => void
 	if (await enrolled(tunnel)) return;
 
 	const listed = await sshExeDev(["integrations", "setup", "execonnect", "--list", "--json"]);
-	if (!listed.ok) throw new Error(`hex-annotations: ssh exe.dev failed: ${listed.out}`);
+	if (!listed.ok) throw new Error(`hex-annotations: ssh exe.dev failed: ${brief(listed.out)}`);
 	const connections = parseJson(listed.out);
-	if (!Array.isArray(connections)) throw new Error(`hex-annotations: no connection list: ${listed.out}`);
-	if (connections.map(rec).some((each) => text(each.name) === HEX_CONNECTION)) {
-		log(`hex-annotations: replacing the External Connection ${HEX_CONNECTION} (this machine is not enrolled to it)`);
-		const deleted = await sshExeDev(["integrations", "setup", "execonnect", "-d", `--name=${HEX_CONNECTION}`]);
-		if (!deleted.ok) throw new Error(`hex-annotations: replacing the External Connection failed: ${deleted.out}`);
+	if (!Array.isArray(connections)) throw new Error(`hex-annotations: no connection list: ${brief(listed.out)}`);
+	if (connections.map(rec).some((each) => text(each.name) === names.connection)) {
+		log(
+			`hex-annotations: replacing the External Connection ${names.connection} (this machine is not enrolled to it)`,
+		);
+		const deleted = await sshExeDev(["integrations", "setup", "execonnect", "-d", `--name=${names.connection}`]);
+		if (!deleted.ok)
+			throw new Error(`hex-annotations: replacing the External Connection failed: ${brief(deleted.out)}`);
 	}
-	const made = await sshExeDev(["integrations", "setup", "execonnect", `--name=${HEX_CONNECTION}`, "--json"]);
-	if (!made.ok) throw new Error(`hex-annotations: creating the External Connection failed: ${made.out}`);
+	const made = await sshExeDev(["integrations", "setup", "execonnect", `--name=${names.connection}`, "--json"]);
+	if (!made.ok) throw new Error(`hex-annotations: creating the External Connection failed: ${brief(made.out)}`);
 	const token = text(rec(parseJson(made.out)).enrollment_token);
-	if (token === "") throw new Error(`hex-annotations: no enroll token in the answer: ${made.out}`);
-	const result = await tunnel.cli(["enroll", "--force", token]);
-	if (!result.ok) throw new Error(`hex-annotations: execonnect enroll failed: ${result.out}`);
+	if (token === "") throw new Error(`hex-annotations: no enroll token in the answer: ${brief(made.out)}`);
+	const result = await tunnel.cli(["enroll", "--force"], `${token}\n`);
+	if (!result.ok) throw new Error(`hex-annotations: execonnect enroll failed: ${brief(result.out)}`);
 	await waitFor(() => enrolled(tunnel), 15000, "hex-annotations: execonnect did not enroll");
 }
 
-/** Ensures the endpoint `annotations` names `http://127.0.0.1:<port>` in the execonnect child. */
-export async function ensureEndpoint(tunnel: Tunnel, port: number): Promise<void> {
+/** Ensures the endpoint `names.endpoint` names `http://127.0.0.1:<port>` in the execonnect child. */
+export async function ensureEndpoint(names: Names, tunnel: Tunnel, port: number): Promise<void> {
 	const url = `http://127.0.0.1:${port}`;
 	const listed = await tunnel.cli(["endpoint", "list"]);
-	const line = listed.out.split("\n").find((each) => each.trim().startsWith(`${HEX_ENDPOINT} `));
+	const line = listed.out.split("\n").find((each) => each.trim().startsWith(`${names.endpoint} `));
 	if (line?.includes(url) === true) return;
 	if (line === undefined) {
-		const added = await tunnel.cli(["endpoint", "add", HEX_ENDPOINT, url]);
+		const added = await tunnel.cli(["endpoint", "add", names.endpoint, url]);
 		if (added.ok) return;
 	}
-	const updated = await tunnel.cli(["endpoint", "update", HEX_ENDPOINT, url]);
-	if (!updated.ok) throw new Error(`hex-annotations: the execonnect endpoint failed: ${updated.out}`);
+	const updated = await tunnel.cli(["endpoint", "update", names.endpoint, url]);
+	if (!updated.ok) throw new Error(`hex-annotations: the execonnect endpoint failed: ${brief(updated.out)}`);
 }
 
-/** Whether the HTTP proxy integration has the right backend and no auth. */
-function integrationOk(shown: Json): boolean {
+/** Whether the HTTP proxy integration has the right backend and injects the bearer header. */
+function integrationOk(shown: Json, names: Names): boolean {
 	return (
 		text(shown.type) === "http-proxy" &&
-		text(shown.externalConnectionEndpointKey) === HEX_ENDPOINT &&
-		shown.hasHeader !== true &&
-		shown.hasBasicAuth !== true
+		text(shown.externalConnectionEndpointKey) === names.endpoint &&
+		shown.hasHeader === true
 	);
 }
 
 /**
- * Ensures the HTTP proxy integration `hex-annotations` exists on exe.dev: backend `hex-annotations / annotations`,
- * no auth, no attachment. Retries while exe.dev learns the endpoint from the connector.
+ * Ensures the HTTP proxy integration `names.integration` exists on exe.dev: backend `<connection> / <endpoint>`, the
+ * bearer token injected by exe.dev (`--bearer`, over stdin: the VM never sees it), no attachment. Retries while
+ * exe.dev learns the endpoint from the connector.
  */
-export async function ensureIntegration(log: (line: string) => void): Promise<void> {
+export async function ensureIntegration(names: Names, token: string, log: (line: string) => void): Promise<void> {
 	const deadline = Date.now() + 60000;
 	let last = "";
 	for (;;) {
-		const shownRun = await sshExeDev(["integrations", "show", HEX_INTEGRATION, "--json"]);
+		const shownRun = await sshExeDev(["integrations", "show", names.integration, "--json"]);
 		const shown = shownRun.ok ? parseJson(shownRun.out) : undefined;
 		if (typeof shown === "object" && shown !== null && !Array.isArray(shown)) {
 			const record = shown as Json;
-			if (integrationOk(record)) return;
-			log(`hex-annotations: replacing the HTTP proxy integration ${HEX_INTEGRATION}`);
-			const removed = await sshExeDev(["integrations", "remove", HEX_INTEGRATION]);
-			if (!removed.ok) throw new Error(`hex-annotations: removing the old integration failed: ${removed.out}`);
+			if (integrationOk(record, names)) return;
+			log(`hex-annotations: replacing the HTTP proxy integration ${names.integration}`);
+			const removed = await sshExeDev(["integrations", "remove", names.integration]);
+			if (!removed.ok)
+				throw new Error(`hex-annotations: removing the old integration failed: ${brief(removed.out)}`);
 		}
-		const added = await sshExeDev([
-			"integrations",
-			"add",
-			"http-proxy",
-			`--name=${HEX_INTEGRATION}`,
-			`--external-connection=${HEX_CONNECTION}`,
-			`--endpoint=${HEX_ENDPOINT}`,
-			"--no-auth",
-		]);
+		const added = await sshExeDev(
+			[
+				"integrations",
+				"add",
+				"http-proxy",
+				`--name=${names.integration}`,
+				`--external-connection=${names.connection}`,
+				`--endpoint=${names.endpoint}`,
+				"--bearer",
+				"-",
+			],
+			token,
+		);
 		if (added.ok) return;
 		last = added.out;
-		if (Date.now() >= deadline) throw new Error(`hex-annotations: adding the HTTP proxy integration failed: ${last}`);
+		if (Date.now() >= deadline)
+			throw new Error(`hex-annotations: adding the HTTP proxy integration failed: ${brief(last)}`);
 		await new Promise((resolve) => setTimeout(resolve, 2000));
 	}
 }
