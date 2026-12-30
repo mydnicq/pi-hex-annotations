@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.4.1]
+
+- The source thing's title is "Hex annotations" (was "Hex annotations source").
+
 ## [0.4.0]
 
 - Server mode: the plugin starts the annotations HTTP server itself (loopback, a free port), downloads the execonnect

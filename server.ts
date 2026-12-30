@@ -79,7 +79,7 @@ export default defineFacet((host) => {
 			const clientUrl = () => {
 				const url = source.url.value;
 				if (url === "")
-					throw new Error("hex-annotations: Client mode has no URL: set it in Settings → Hex annotations source");
+					throw new Error("hex-annotations: Client mode has no URL: set it in Settings → Hex annotations");
 				return url;
 			};
 			return {

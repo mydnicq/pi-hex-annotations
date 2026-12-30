@@ -1,4 +1,4 @@
-// The Hex annotations source's Settings part: the mode (Local: this machine's folder; Server: serve to remote Pis
+// The Hex annotations Settings part: the mode (Local: this machine's folder; Server: serve to remote Pis
 // through execonnect; Client: read a Server mode Pi's URL), the client's URL and the server's status. A reader without
 // Edit sees the values and no control. Changing the mode or the URL is Admin's.
 

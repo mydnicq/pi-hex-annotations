@@ -16,9 +16,9 @@ The namespace's one-line description names the `[hex-annotate …]` header, so t
 capture is pasted; the longer how-to arrives on demand through `api("hex_annotations__tools")`. Nothing else is
 added to a prompt.
 
-## Settings: the Hex annotations source
+## Settings: the Hex annotations thing
 
-The plugin seeds one **Hex annotations source** thing in Pi (Global → Settings → Things → Hex annotations source).
+The plugin seeds one **Hex annotations** thing in Pi (Global → Settings → Things → Hex annotations).
 Its Settings part has the mode:
 
 - **Local** (default) — read this machine's folder.
@@ -68,7 +68,7 @@ integration with `ssh exe.dev integrations setup execonnect -d --name=hex-annota
 Requires Pi Roam (Node 26.15.1+) and [Hex](https://anoma.ly/hex/) on the same Mac.
 
 Add this folder as a plugin source in Pi (Plugins → Add plugin, or `pi-roam plugin install <source>`), then apply.
-The **Hex annotations** tools thing and the **Hex annotations source** thing are seeded in Pi on load; there is
+The **Hex annotations** tools thing and the **Hex annotations** thing are seeded in Pi on load; there is
 nothing else to set up.
 
 ## Develop

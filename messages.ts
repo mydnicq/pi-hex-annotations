@@ -16,7 +16,7 @@ export const messages = hexAnnotationsPlugin.messages({
 		tickRead: "Read",
 		tickEdit: "Edit",
 		// Its source thing's Settings part (`source-settings.tsx`): the mode, the client's URL, the server's status.
-		sourceTitle: "Hex annotations source",
+		sourceTitle: "Hex annotations",
 		sourceNote:
 			"Local: read this machine's folder (~/Library/Application Support/hex/annotations). Server: serve this machine's captures to remote Pis through execonnect. Client: read the URL of a Server mode Pi.",
 		mode: "Mode",

@@ -41,7 +41,7 @@ export const HEX_ENDPOINT = "annotations";
 export const HEX_INTEGRATION_URL = `https://${HEX_INTEGRATION}.int.exe.xyz`;
 
 /**
- * The Hex annotations source, one in Pi (seeded when the kind registers, fixed there): the mode (`local` reads this
+ * The Hex annotations source thing, one in Pi (seeded when the kind registers, fixed there): the mode (`local` reads this
  * machine's folder; `server` serves it to remote Pis through execonnect; `client` reads the URL of a server), the
  * client's URL (`url`) and the server's status (`status`, `problem`). Read at Viewer; Edit is Admin's.
  */
@@ -59,5 +59,5 @@ export const HexSourceKind = hexAnnotationsPlugin.thing("source", {
 		edit: { label: messages.message("tickEdit"), gives: ["read", "setMode", "setUrl"] },
 	},
 	input: obj({}),
-	seed: { name: "Hex annotations source", input: {} },
+	seed: { name: "Hex annotations", input: {} },
 });
