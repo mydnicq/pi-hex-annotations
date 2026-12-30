@@ -40,8 +40,12 @@ import { hexAnnotationsPlugin } from "./plugin.ts";
 import { readAnnotation, readRemote } from "./reader.ts";
 import { serveAnnotations } from "./serve.ts";
 
-/** The Hex annotations tools' switches, a value per thing (`switchesValue`). */
-const HexSwitches = hexAnnotationsPlugin.thingValue(HexToolsKind, "switches", switchesValue(HEX_SWITCHES));
+/** The Hex annotations tools' switches, a value per thing (`switchesValue`); version 2: the `list` switch is gone. */
+const HexSwitches = hexAnnotationsPlugin.thingValue(HexToolsKind, "switches", {
+	...switchesValue(HEX_SWITCHES),
+	version: 2,
+	migrate: (old) => (Array.isArray(old) ? old.filter((each) => each === "read" || each === "manage") : []),
+});
 
 /** What the source document holds: its mode, the client's URL, the server's status. */
 type SourceState = { mode: HexMode; url: string; status: HexStatus; problem: string };
