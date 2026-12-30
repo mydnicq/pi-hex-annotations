@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "hex-annotations",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"title": "Hex annotations",
 	"description": "Reads the Hex screen annotations captured on this Mac (the [hex-annotate …] messages): summary, marks, contact sheet and frames, for any session's agents."
 }

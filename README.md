@@ -24,7 +24,21 @@ added to a prompt.
 - The **worker facet** gives every session's agents the tools (behind code mode), a namespace description and
   instructions, and a seeded **Hex annotations** tools kind in Pi — so a place can switch each tool off or override
   it, and the switches show in Settings.
-- `HEX_ANNOTATIONS_DIR` overrides the annotations folder (used by the tests); `HEX_ANNOTATIONS_URL` makes the reader call a remote annotations server (`serve.ts` behind execonnect) instead.
+- The **Hex annotations source** thing (seeded in Pi; Global → Settings → Things → Hex annotations source) holds
+  the annotations URL. Empty: read this machine's folder. A URL: an annotations server (`serve.ts` behind
+  execonnect) — the reader calls `/list` and `/read` there instead.
+- `HEX_ANNOTATIONS_DIR` overrides the annotations folder (used by the tests); `HEX_ANNOTATIONS_URL` is the URL
+  to use while the source thing's URL is empty.
+
+## Settings: the annotations URL
+
+The plugin seeds a **Hex annotations source** thing in Pi (one, fixed there). Open Global → Settings → Things →
+**Hex annotations source** and type the URL — for example `https://hex-annotations.int.exe.xyz`, the execonnect
+endpoint from the next section. Leave it empty to read this machine's folder again. The reader follows the saved
+URL from the next call on, with no restart. Changing it is Admin's; reading it is Viewer's.
+
+The URL in effect: the source thing's URL when set, else `HEX_ANNOTATIONS_URL`, else none (this machine's folder).
+The source thing takes http or https URLs with a host and no path; anything else is refused with a message.
 
 ## Install
 
@@ -70,14 +84,16 @@ Remote Pi on the VM ──► https://<name>.int.exe.xyz ──► exe.dev ═�
      --bearer "$HEX_ANNOTATIONS_TOKEN" --attach=vm:<vm>
    ```
 
-4. On the remote Pi, install this plugin from git, set `HEX_ANNOTATIONS_URL=https://hex-annotations.int.exe.xyz`
-   for the Pi server's process, and restart it:
+4. On the remote Pi, install this plugin from git:
 
    ```sh
    pi-roam plugin install https://github.com/mydnicq/pi-hex-annotations --yes
    ```
 
-With `HEX_ANNOTATIONS_URL` set, the reader calls that URL instead of this Mac's folder (`/list` and `/read`).
+5. In the remote Pi's page, open Global → Settings → Things → **Hex annotations source** and enter the URL (or set
+   `HEX_ANNOTATIONS_URL=https://hex-annotations.int.exe.xyz` for the Pi server's process before starting it).
+
+With the URL set, the reader calls it instead of this Mac's folder (`/list` and `/read`).
 Without it, nothing changes: local mode.
 
 Teardown: `ssh exe.dev integrations setup execonnect -d --name=hex-annotations` removes the connection and the

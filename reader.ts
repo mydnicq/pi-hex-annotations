@@ -16,8 +16,8 @@ export function annotationsDir(): string {
 	);
 }
 
-/** The URL of an annotations server reached over execonnect (`HEX_ANNOTATIONS_URL`): unset → read this Mac's folder. */
-function remoteUrl(): string | undefined {
+/** The URL in `HEX_ANNOTATIONS_URL` (an execonnect endpoint): unset → none, read this machine's folder. */
+function envUrl(): string | undefined {
 	const url = process.env.HEX_ANNOTATIONS_URL?.trim();
 	return url === undefined || url === "" ? undefined : url.replace(/\/+$/, "");
 }
@@ -157,8 +157,8 @@ export async function readAnnotation(
 	input = "latest",
 	frames: readonly number[] = [],
 	dir = annotationsDir(),
+	remote: string | undefined = envUrl(),
 ): Promise<HexRead> {
-	const remote = remoteUrl();
 	if (remote !== undefined) {
 		const url = new URL(`${remote}/read`);
 		url.searchParams.set("annotation", input);
@@ -227,8 +227,11 @@ export async function readAnnotation(
 }
 
 /** Lists the newest annotations, newest first. */
-export async function listAnnotations(limit = 10, dir = annotationsDir()): Promise<HexList> {
-	const remote = remoteUrl();
+export async function listAnnotations(
+	limit = 10,
+	dir = annotationsDir(),
+	remote: string | undefined = envUrl(),
+): Promise<HexList> {
 	if (remote !== undefined) {
 		const url = new URL(`${remote}/list`);
 		url.searchParams.set("limit", String(limit));
