@@ -3,9 +3,14 @@
 A [Pi Roam](https://pi.dev) plugin that reads **Hex Annotate** screen captures — the `[hex-annotate …]` messages — for
 any session's agents, wherever the session itself works.
 
-Hex Annotate (macOS) records your screen while you talk, click and draw on it, and writes each capture as a
-`.hexannotation` folder under `~/Library/Application Support/hex/annotations` on the Mac where it runs. This plugin
-gives Pi's agents one tool, `hex_annotations__tools__read`, behind the `hex_annotations__tools` namespace:
+## What is Hex?
+
+[**Hex**](https://anoma.ly/hex/) (Hex Annotate) is a macOS app that records your screen while you talk, click and draw
+on it. Each capture is a `.hexannotation` folder under `~/Library/Application Support/hex/annotations` on the Mac
+where Hex runs: `summary.md`, `annotation.json`, a contact sheet, keyframes.
+
+This plugin gives Pi's agents one tool, `hex_annotations__tools__read`, behind the `hex_annotations__tools`
+namespace:
 
 - Pass `path`: the `.hexannotation` path from the `[hex-annotate …]` message.
 - The answer is the raw bundle: `{ id, path, summary, annotation, images }`. `summary` is `summary.md` verbatim;
