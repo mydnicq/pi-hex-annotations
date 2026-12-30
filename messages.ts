@@ -10,8 +10,7 @@ export const messages = hexAnnotationsPlugin.messages({
 		// Its tools kind's Settings (`switchesPage`): the note, what hiding it means, a row per switch.
 		toolsNote: "Agents can read the screen captures Hex recorded on this Mac.",
 		toolsHidden: "Disabled here: agents here and below get no Hex annotations tools.",
-		toolRead: "Read a capture: summary, marks, images",
-		toolList: "List recent captures",
+		toolRead: "Read a capture: the raw bundle (summary, annotation, images)",
 		// Its ticks (`contract.ts`).
 		tickRead: "Read",
 		tickEdit: "Edit",

@@ -1,12 +1,14 @@
 // The reader for Hex annotation bundles on this machine: the `.hexannotation` folders Hex Annotate writes under
-// `~/Library/Application Support/hex/annotations`. Nothing here is long-running: each call reads the bundle it
-// names and returns; nothing is written. `readRemote` and `listRemote` (Client mode) ask an annotations server —
-// a Pi in Server mode, through execonnect — for the same answers.
+// `~/Library/Application Support/hex/annotations`. It is a raw proxy: summary.md verbatim, annotation.json verbatim
+// (parsed) and the images (the contact sheet and the keyframes), base64. Nothing here is long-running: each call reads
+// the bundle it names and returns; nothing is written. `readRemote` (Client mode) asks an annotations server — a Pi
+// in Server mode, through execonnect — for the same answer.
 
 import { readdir, readFile, realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
-import type { HexImage, HexKeyframe, HexList, HexListRow, HexMark, HexRead } from "./own.ts";
+import type { JsonValue } from "@earendil-works/pi-roam/v1";
+import type { HexImage, HexRead } from "./own.ts";
 
 const SUFFIX = ".hexannotation";
 
@@ -58,22 +60,6 @@ const rec = (value: unknown): Json =>
 	typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {};
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
-const num = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
-
-/** The numeric stamp at the front of a bundle's name (`1798306866931-…`): the newest is the largest. */
-function stamp(name: string): number {
-	const n = Number(name.split("-", 1)[0]);
-	return Number.isFinite(n) ? n : 0;
-}
-
-/** The bundle names in `root`, newest first. */
-async function bundleNames(root: string): Promise<string[]> {
-	const entries = await readdir(root, { withFileTypes: true });
-	return entries
-		.filter((entry) => entry.isDirectory() && entry.name.endsWith(SUFFIX))
-		.map((entry) => entry.name)
-		.sort((a, b) => stamp(b) - stamp(a));
-}
 
 /** The annotations folder's real path, or an error naming where it was looked for. */
 async function rootOf(dir: string): Promise<string> {
@@ -85,11 +71,11 @@ async function rootOf(dir: string): Promise<string> {
 }
 
 /**
- * Resolves `input` (a `.hexannotation` path, a bundle id, or "latest") to the bundle's real path, inside the
- * annotations folder. Outside paths are refused.
+ * Resolves `input` — the `.hexannotation` path from a `[hex-annotate …]` message (absolute, `~/…`, or relative to
+ * the annotations folder) — to the bundle's real path, inside the annotations folder. Outside paths are refused.
  */
-export async function resolveBundle(input: string, dir = annotationsDir()): Promise<string> {
-	const root = await rootOf(dir);
+export async function resolveBundle(input: string): Promise<string> {
+	const root = await rootOf(annotationsDir());
 	let given = input.trim();
 	if (
 		given.length >= 2 &&
@@ -98,38 +84,18 @@ export async function resolveBundle(input: string, dir = annotationsDir()): Prom
 			(given.startsWith("`") && given.endsWith("`")))
 	)
 		given = given.slice(1, -1).trim();
-	if (given === "" || given === "latest") {
-		const names = await bundleNames(root);
-		if (names.length === 0) throw new Error(`hex-annotations: no .hexannotation bundles in ${root}`);
-		return path.join(root, names[0]);
-	}
+	if (given === "") throw new Error("hex-annotations: no .hexannotation path given");
 	if (given.startsWith("~")) given = path.join(homedir(), given.slice(1));
-	const candidate = given.includes("/")
-		? path.isAbsolute(given)
-			? given
-			: path.resolve(root, given)
-		: path.join(root, given.endsWith(SUFFIX) ? given : `${given}${SUFFIX}`);
+	const candidate = path.isAbsolute(given) ? given : path.resolve(root, given);
 	let real: string;
 	try {
 		real = await realpath(candidate);
 	} catch {
-		throw new Error(
-			`hex-annotations: no annotation "${input}" in ${root} (use the .hexannotation path from the [hex-annotate …] message, its id, or "latest")`,
-		);
+		throw new Error(`hex-annotations: no annotation at ${input}`);
 	}
 	if (real !== root && !real.startsWith(root + path.sep))
 		throw new Error(`hex-annotations: "${input}" is outside the annotations folder ${root}`);
 	return real;
-}
-
-/** Reads a bundle's `annotation.json` (or the older `annotation` wrapper's annotation) as its manifest object. */
-async function readManifest(bundle: string): Promise<Json> {
-	const file = path.join(bundle, "annotation.json");
-	const parsed: unknown = JSON.parse(await readFile(file, "utf8"));
-	const holder = rec(parsed);
-	const manifest = rec(holder.annotation ?? holder);
-	if (Object.keys(manifest).length === 0) throw new Error(`hex-annotations: ${file} holds no annotation`);
-	return manifest;
 }
 
 /** One image file of the bundle as a base64 image block ready for code mode's `image()`. */
@@ -142,116 +108,75 @@ async function imageOf(bundle: string, relative: string, name: string): Promise<
 	return { type: "image", name, mimeType, data: bytes.toString("base64") };
 }
 
-/**
- * Reads one annotation: the summary, the marks and keyframes, and the images — the contact sheet, then the
- * full-resolution keyframe of each frame number given.
- */
-export async function readAnnotation(input = "latest", frames: readonly number[] = []): Promise<HexRead> {
-	const dir = annotationsDir();
-	const bundle = await resolveBundle(input, dir);
-	const manifest = await readManifest(bundle);
-	const base = path.basename(bundle);
-	const id = base.endsWith(SUFFIX) ? base.slice(0, -SUFFIX.length) : base;
-	const summary = await readFile(path.join(bundle, "summary.md"), "utf8").catch(() => "");
-	const transcript = rec(manifest.transcript);
-	const target = rec(manifest.target);
-	const marks: HexMark[] = list(manifest.marks).map((raw) => {
-		const mark = rec(raw);
-		return {
-			id: text(mark.id),
-			description: text(mark.description),
-			shape: text(mark.shape),
-			frame: text(mark.frame),
-			t0: num(mark.t0),
-			t1: num(mark.t1),
-		};
-	});
-	const keyframes: HexKeyframe[] = list(manifest.keyframes).map((raw) => {
-		const frame = rec(raw);
-		const markId = text(frame.markId);
-		return {
-			index: num(frame.index),
-			file: text(frame.file),
-			t: num(frame.t),
-			reason: text(frame.reason),
-			event: text(frame.event),
-			said: text(frame.said),
-			...(markId === "" ? {} : { markId }),
-		};
-	});
+/** The annotation object inside the parsed annotation.json: `{ annotation: … }` wrappers unwrapped. */
+function annotationOf(parsed: unknown): Json {
+	const holder = rec(parsed);
+	return rec(holder.annotation ?? holder);
+}
 
+/** The bundle's images: the contact sheet, then the keyframes (annotation.keyframes[].file, else `frames/`). */
+async function imagesOf(bundle: string, parsed: unknown): Promise<HexImage[]> {
+	const annotation = annotationOf(parsed);
 	const images: HexImage[] = [];
-	const contact = text(manifest.contactSheet) || "contact-sheet.webp";
+	const contact = text(annotation.contactSheet) || "contact-sheet.webp";
 	const contactImage = await imageOf(bundle, contact, contact).catch(() => undefined);
 	if (contactImage !== undefined) images.push(contactImage);
 
-	for (const index of frames) {
-		const keyframe = keyframes.find((frame) => frame.index === index);
-		const file = keyframe?.file || `frames/frame-${String(index).padStart(2, "0")}.png`;
+	const files: string[] = [];
+	for (const raw of list(annotation.keyframes)) {
+		const frame = rec(raw);
+		const index = typeof frame.index === "number" ? frame.index : 0;
+		const file = text(frame.file) || (index > 0 ? `frames/frame-${String(index).padStart(2, "0")}.png` : "");
+		if (file !== "") files.push(file);
+	}
+	if (files.length === 0) {
+		const names = await readdir(path.join(bundle, "frames")).catch(() => [] as string[]);
+		const image = names.filter((each) => /\.(png|webp|jpe?g|gif|svg)$/i.test(each)).sort();
+		for (const name of image) files.push(`frames/${name}`);
+	}
+	for (const file of files) {
 		const image = await imageOf(bundle, file, file).catch(() => undefined);
 		if (image !== undefined) images.push(image);
 	}
-
-	return {
-		id,
-		path: bundle,
-		createdAtMs: num(manifest.createdAtMs) || stamp(id),
-		durationMs: num(manifest.durationMs),
-		app: text(target.app),
-		windowTitle: text(target.windowTitle),
-		summary,
-		said: text(transcript.text),
-		marks,
-		keyframes,
-		images,
-	};
+	return images;
 }
 
-/** Lists the newest annotations on this machine, newest first. */
-export async function listAnnotations(limit = 10): Promise<HexList> {
-	const root = await rootOf(annotationsDir());
-	const names = await bundleNames(root);
-	const annotations: HexListRow[] = [];
-	for (const name of names.slice(0, limit)) {
-		const bundle = path.join(root, name);
-		let manifest: Json;
-		try {
-			manifest = await readManifest(bundle);
-		} catch {
-			continue;
-		}
-		const transcript = rec(manifest.transcript);
-		const target = rec(manifest.target);
-		const id = name.slice(0, -SUFFIX.length);
-		annotations.push({
-			id,
-			path: bundle,
-			createdAtMs: num(manifest.createdAtMs) || stamp(id),
-			durationMs: num(manifest.durationMs),
-			app: text(target.app),
-			windowTitle: text(target.windowTitle),
-			said: text(transcript.text),
-			words: list(transcript.words).length,
-		});
+/**
+ * Reads one annotation as the raw proxy: summary.md verbatim, annotation.json verbatim (parsed; `null` when the
+ * bundle has none), and the images — the contact sheet and the keyframes, base64.
+ */
+export async function readAnnotation(input: string): Promise<HexRead> {
+	const bundle = await resolveBundle(input);
+	const base = path.basename(bundle);
+	const id = base.endsWith(SUFFIX) ? base.slice(0, -SUFFIX.length) : base;
+	const summary = await readFile(path.join(bundle, "summary.md"), "utf8").catch(() => "");
+	let annotation: JsonValue = null;
+	try {
+		annotation = JSON.parse(await readFile(path.join(bundle, "annotation.json"), "utf8")) as JsonValue;
+	} catch {
+		// No annotation.json, or no JSON in it: null.
 	}
-	return { annotations };
+	const images = await imagesOf(bundle, annotation);
+	return { id, path: bundle, summary, annotation, images };
 }
 
 /** Reads one annotation from an annotations server at `server` (Client mode): the same answer as `readAnnotation`. */
-export async function readRemote(server: string, input = "latest", frames: readonly number[] = []): Promise<HexRead> {
+export async function readRemote(server: string, input: string): Promise<HexRead> {
 	const url = new URL(`${server.replace(/\/+$/, "")}/read`);
-	url.searchParams.set("annotation", input);
-	if (frames.length > 0) url.searchParams.set("frames", frames.join(","));
-	const read = await remoteAnswer<HexRead>(url);
-	if (!Array.isArray(read.images)) throw new Error(`hex-annotations: remote ${server} answered no read`);
-	return read;
-}
-
-/** Lists the newest annotations from an annotations server at `server` (Client mode): the same answer as `listAnnotations`. */
-export async function listRemote(server: string, limit = 10): Promise<HexList> {
-	const url = new URL(`${server.replace(/\/+$/, "")}/list`);
-	url.searchParams.set("limit", String(limit));
-	const listed = await remoteAnswer<HexList>(url);
-	if (!Array.isArray(listed.annotations)) throw new Error(`hex-annotations: remote ${server} answered no list`);
-	return listed;
+	url.searchParams.set("path", input);
+	const raw = rec(await remoteAnswer<unknown>(url));
+	if (!("annotation" in raw)) throw new Error(`hex-annotations: remote ${server} answered no read (an older plugin?)`);
+	const images: HexImage[] = [];
+	for (const each of list(raw.images)) {
+		const image = rec(each);
+		if (image.type !== "image") continue;
+		images.push({ type: "image", name: text(image.name), mimeType: text(image.mimeType), data: text(image.data) });
+	}
+	return {
+		id: text(raw.id),
+		path: text(raw.path),
+		summary: text(raw.summary),
+		annotation: raw.annotation as JsonValue,
+		images,
+	};
 }

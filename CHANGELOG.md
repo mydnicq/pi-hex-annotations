@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0]
+
+- The reader is a raw proxy: `read` answers `{ id, path, summary, annotation, images }` — summary.md verbatim,
+  annotation.json verbatim (parsed) and the images (the contact sheet and the keyframes), base64. Nothing inside
+  annotation.json is renamed or normalised.
+- One HTTP endpoint: `GET /read?path=<.hexannotation path>` (`api: 2`). `/list` and its tool are gone; the
+  tools kind has one switch (`read`).
+- `read` takes one parameter: `path`, the `.hexannotation` path from the `[hex-annotate …]` message.
+
 ## [0.4.1]
 
 - The source thing's title is "Hex annotations" (was "Hex annotations source").

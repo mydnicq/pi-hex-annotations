@@ -7,10 +7,9 @@ Hex Annotate records your screen while you talk, click and draw on it, and write
 `.hexannotation` folder under `~/Library/Application Support/hex/annotations`. This plugin gives Pi's agents a
 `hex_annotations__tools` namespace to read those captures:
 
-- `hex_annotations__tools__read` — reads one capture by the `.hexannotation` path from the `[hex-annotate …]`
-  message, its id, or `latest`: the summary, the marks, the keyframes, and the images (the contact sheet by default;
-  `frames: [1, 3]` adds those full-resolution keyframes).
-- `hex_annotations__tools__list` — lists the newest captures.
+- `hex_annotations__tools__read` — reads one capture: pass `path`, the `.hexannotation` path from the
+  `[hex-annotate …]` message. The answer is the raw bundle: `summary` (summary.md, verbatim), `annotation`
+  (annotation.json as Hex wrote it, verbatim) and `images` (the contact sheet and the keyframes, base64 blocks).
 
 The namespace's one-line description names the `[hex-annotate …]` header, so the agent reaches for the tool when a
 capture is pasted; the longer how-to arrives on demand through `api("hex_annotations__tools")`. Nothing else is
@@ -35,7 +34,9 @@ systemd unit, no separate install):
 
 1. Downloads the execonnect binary from its GitHub release (`boldsoftware/exe.dev`, tag `execonnect/v…`), checking
    its sha256 against the release's `checksums.txt`, and keeps it in Pi's data directory.
-2. Starts the annotations HTTP server on `127.0.0.1` on a free port: `/list` and `/read`, nothing else.
+2. Starts the annotations HTTP server on `127.0.0.1` on a free port: one endpoint,
+   `GET /read?path=<.hexannotation path>`, nothing else. Its answer is `{ api: 2, id, path, summary, annotation,
+   images }` — the same raw proxy the local tool returns.
 3. Starts `execonnect serve` as a child process of Pi's server (state in Pi's data directory), starting it again if
    it exits; it stops when the plugin stops or reloads.
 4. Sets up exe.dev through `ssh exe.dev` (the machine's SSH access to exe.dev), idempotently: the External

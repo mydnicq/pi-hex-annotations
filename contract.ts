@@ -9,7 +9,7 @@ import { messages } from "./messages.ts";
 import { hexAnnotationsPlugin } from "./plugin.ts";
 
 /** The Hex annotations tools' switches, in the order Settings shows them. */
-export const HEX_SWITCHES = ["read", "list"] as const;
+export const HEX_SWITCHES = ["read"] as const;
 
 /** The Hex annotations tools: one switch per tool; Use gives the agents those switched on. */
 export const HexToolsKind = hexAnnotationsPlugin.thing("tools", toolSwitches(HEX_SWITCHES, "Hex annotations"));
@@ -31,6 +31,9 @@ export const HexStatus = oneOf(...HEX_STATUSES);
 
 /** The client's URL of an annotations server (a Server mode Pi, like https://hex-annotations.int.exe.xyz); "" none. */
 export const SourceUrl = str({ max: 500 });
+
+/** The HTTP answers' `api` version (the loopback server and a Client mode Pi read the same answers). */
+export const HEX_API = 2;
 
 /** The execonnect names this plugin uses on exe.dev: the External Connection and the HTTP proxy integration, and the endpoint. */
 export const HEX_CONNECTION = "hex-annotations";

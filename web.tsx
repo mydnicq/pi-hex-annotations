@@ -19,7 +19,6 @@ export default defineFacet((_host, self) => {
 		hiddenLine: messages.message("toolsHidden"),
 		labels: {
 			read: { label: messages.message("toolRead") },
-			list: { label: messages.message("toolList") },
 		},
 	});
 	thingPage(self, HexSourceKind, {

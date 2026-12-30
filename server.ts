@@ -37,7 +37,7 @@ import {
 import { messages } from "./messages.ts";
 import { HexAnnotations } from "./own.ts";
 import { hexAnnotationsPlugin } from "./plugin.ts";
-import { listAnnotations, listRemote, readAnnotation, readRemote } from "./reader.ts";
+import { readAnnotation, readRemote } from "./reader.ts";
 import { serveAnnotations } from "./serve.ts";
 
 /** The Hex annotations tools' switches, a value per thing (`switchesValue`). */
@@ -76,19 +76,14 @@ export default defineFacet((host) => {
 		HexAnnotations,
 		(_params, _principal, _admitted, self) => {
 			const source = self.get(HexSourceStore, {});
-			const clientUrl = () => {
-				const url = source.url.value;
-				if (url === "")
-					throw new Error("hex-annotations: Client mode has no URL: set it in Settings → Hex annotations");
-				return url;
-			};
 			return {
-				read: async ({ annotation, frames }) =>
-					source.mode.value === "client"
-						? readRemote(clientUrl(), annotation ?? "latest", frames ?? [])
-						: readAnnotation(annotation ?? "latest", frames ?? []),
-				list: async ({ limit }) =>
-					source.mode.value === "client" ? listRemote(clientUrl(), limit ?? 10) : listAnnotations(limit ?? 10),
+				read: async ({ path: input }) => {
+					if (source.mode.value !== "client") return readAnnotation(input);
+					const url = source.url.value;
+					if (url === "")
+						throw new Error("hex-annotations: Client mode has no URL: set it in Settings → Hex annotations");
+					return readRemote(url, input);
+				},
 			};
 		},
 		{ admit: workerOnly },
