@@ -281,12 +281,6 @@ async function waitFor(check: () => Promise<boolean>, ms: number, fail: string, 
 	}
 }
 
-/** Whether this execonnect state is enrolled (its `status` says so). */
-async function enrolled(tunnel: Tunnel): Promise<boolean> {
-	const status = await tunnel.cli(["status"]);
-	return /Enrollment:\s*enrolled/i.test(status.out);
-}
-
 /**
  * Ensures the execonnect child is enrolled: creates the External Connection `names.connection` on exe.dev (replacing
  * one of that name this machine is not enrolled to), enrolls with its one-time token (over stdin, not as an argument).
@@ -303,13 +297,19 @@ export async function ensureEnrolled(
 		"hex-annotations: the execonnect daemon did not start",
 		still,
 	);
-	if (await enrolled(tunnel)) return;
-
 	const listed = await sshExeDev(["integrations", "setup", "execonnect", "--list", "--json"]);
 	if (!listed.ok) throw new Error(`hex-annotations: ssh exe.dev failed: ${brief(listed.out)}`);
 	const connections = parseJson(listed.out);
 	if (!Array.isArray(connections)) throw new Error(`hex-annotations: no connection list: ${brief(listed.out)}`);
-	if (connections.map(rec).some((each) => text(each.name) === names.connection)) {
+	const ofName = connections.map(rec).filter((each) => text(each.name) === names.connection);
+
+	// Enrolled is not enough: the enrollment must be to a connection that still exists on exe.dev (with our name).
+	const status = (await tunnel.cli(["status"])).out;
+	const id = /External connection ID:\s*(\S+)/i.exec(status)?.[1] ?? "";
+	if (/Enrollment:\s*enrolled/i.test(status) && ofName.some((each) => text(each.external_connection_id) === id))
+		return;
+
+	if (ofName.length > 0) {
 		log(
 			`hex-annotations: replacing the External Connection ${names.connection} (this machine is not enrolled to it)`,
 		);
@@ -323,7 +323,15 @@ export async function ensureEnrolled(
 	if (token === "") throw new Error(`hex-annotations: no enroll token in the answer: ${brief(made.out)}`);
 	const result = await tunnel.cli(["enroll", "--force"], `${token}\n`);
 	if (!result.ok) throw new Error(`hex-annotations: execonnect enroll failed: ${brief(result.out)}`);
-	await waitFor(() => enrolled(tunnel), 15000, "hex-annotations: execonnect did not enroll", still);
+	await waitFor(
+		async () => {
+			const now = (await tunnel.cli(["status"])).out;
+			return /Enrollment:\s*enrolled/i.test(now) && /External connection ID:\s*\S+/i.test(now);
+		},
+		15000,
+		"hex-annotations: execonnect did not enroll",
+		still,
+	);
 }
 
 /** Ensures the endpoint `names.endpoint` names `http://127.0.0.1:<port>` in the execonnect child. */
