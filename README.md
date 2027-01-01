@@ -31,7 +31,7 @@ has the mode:
 - **Local** (default) — read this machine's folder.
 - **Server** — read this machine's folder too, and serve it to remote Pis: the plugin starts the annotations HTTP
   server and execonnect itself, and sets up exe.dev on its own.
-- **Client** — read the URL of a Server mode Pi: `https://hex-annotations-<host>.int.exe.xyz`.
+- **Client** — read the URL of a Server mode Pi: `https://hex-annotations.int.exe.xyz`.
 
 Only an Admin (the owner) can change the mode or the URL. The reader follows the saved setting from the next call on.
 
@@ -51,26 +51,25 @@ unit, no separate install):
 3. Starts `execonnect serve` as a child process of Pi's server (state in Pi's data directory), starting it again if it
    exits (backoff 3 s → 60 s, at most 8 quick restarts in a row); it stops when the plugin stops or reloads.
 4. Sets up exe.dev through `ssh exe.dev` (the machine's SSH access to exe.dev), idempotently: the External Connection
-   and HTTP proxy integration `hex-annotations-<host>` (this machine's name, a DNS label from the host name; created
-   only when missing; its enroll token is single-use, passed over stdin), the endpoint `annotations` →
-   `http://127.0.0.1:<port>`, and the HTTP proxy integration with `--bearer <token>` so exe.dev injects the header
-   (the VM never sees the token).
+   and HTTP proxy integration `hex-annotations` (created only when missing; its enroll token is single-use, passed
+   over stdin), the endpoint `annotations` → `http://127.0.0.1:<port>`, and the HTTP proxy integration with
+   `--bearer <token>` so exe.dev injects the header (the VM never sees the token).
 5. Shows the status (starting / online / error), the URL client Pis use, and the attach command in Settings.
 
 The integration is not attached to any VM. Attach each VM by hand on exe.dev:
 
 ```sh
-ssh exe.dev integrations attach hex-annotations-<host> vm:<vm>
+ssh exe.dev integrations attach hex-annotations vm:<vm>
 ```
 
 Then set a client Pi (for example one on that VM) to Client mode with the URL
-`https://hex-annotations-<host>.int.exe.xyz`. Outside exe.dev nothing resolves. Remove a VM with
-`ssh exe.dev integrations detach hex-annotations-<host> vm:<vm>`.
+`https://hex-annotations.int.exe.xyz`. Outside exe.dev nothing resolves. Remove a VM with
+`ssh exe.dev integrations detach hex-annotations vm:<vm>`.
 
 Leaving Server mode stops the HTTP server and the execonnect child; what was set up on exe.dev stays. To remove it:
 
 ```sh
-ssh exe.dev integrations setup execonnect -d --name=hex-annotations-<host>
+ssh exe.dev integrations setup execonnect -d --name=hex-annotations
 ```
 
 That deletes the External Connection and the integrations it backs (including the attachment list).

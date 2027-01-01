@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.7.0]
+
+- Server mode names are `hex-annotations` again (no host-name suffix): the integration URL is
+  `https://hex-annotations.int.exe.xyz`.
+
 ## [0.6.0]
 
 - Security and portability review fixes: bearer token on the loopback server (`0600` file; exe.dev injects it with

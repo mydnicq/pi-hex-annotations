@@ -23,7 +23,7 @@ export const messages = hexAnnotationsPlugin.messages({
 		modeServer: "Server — serve to remote Pis (execonnect)",
 		modeClient: "Client — read from a URL",
 		sourceUrl: "Annotations URL",
-		sourceUrlPlaceholder: "https://hex-annotations-<host>.int.exe.xyz",
+		sourceUrlPlaceholder: "https://hex-annotations.int.exe.xyz",
 		status: "Status",
 		statusOff: "Not serving.",
 		statusStarting: "Setting up…",

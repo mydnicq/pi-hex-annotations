@@ -1,13 +1,12 @@
 // The execonnect side of Server mode: the execonnect binary (one pinned release, its sha256 checked on every start),
 // the child process that holds the tunnel to exe.dev, the loopback bearer token, and the idempotent setup on exe.dev
-// through `ssh exe.dev`: the External Connection and the HTTP proxy integration `hex-annotations-<host>` (this
-// machine's name), its one-time enroll token, and the endpoint `annotations` with the bearer token exe.dev injects. No
+// through `ssh exe.dev`: the External Connection and the HTTP proxy integration `hex-annotations`, its one-time
+// enroll token, and the endpoint `annotations` with the bearer token exe.dev injects. No
 // attachment: attach each VM by hand (`ssh exe.dev integrations attach <name> vm:<vm>`).
 
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
 import path from "node:path";
 import { HEX_ENDPOINT } from "./contract.ts";
 
@@ -39,7 +38,7 @@ const EXECONNECT_SHA256: Record<string, string> = {
 	"execonnect-linux-arm64": "3b576d936619088707bca4bf226983314a17ac12c8270160b608b1d0ada998dd",
 };
 
-/** The exe.dev names of this machine's Server mode: `hex-annotations-<host>`, endpoint `annotations`. */
+/** The exe.dev names of Server mode: the External Connection and integration `hex-annotations`, endpoint `annotations`. */
 export type Names = {
 	readonly connection: string;
 	readonly integration: string;
@@ -47,17 +46,14 @@ export type Names = {
 	readonly url: string;
 };
 
-/** This machine's exe.dev names: `hex-annotations-<host>` (a DNS label from the host name), endpoint `annotations`. */
+/** The exe.dev names of Server mode: `hex-annotations`, endpoint `annotations`, URL https://hex-annotations.int.exe.xyz. */
 export function namesOf(): Names {
-	const host =
-		hostname()
-			.toLowerCase()
-			.replace(/\..*$/, "")
-			.replace(/[^a-z0-9]+/g, "-")
-			.replace(/^-+|-+$/g, "")
-			.slice(0, 24) || "pi";
-	const integration = `hex-annotations-${host}`;
-	return { connection: integration, integration, endpoint: HEX_ENDPOINT, url: `https://${integration}.int.exe.xyz` };
+	return {
+		connection: "hex-annotations",
+		integration: "hex-annotations",
+		endpoint: HEX_ENDPOINT,
+		url: "https://hex-annotations.int.exe.xyz",
+	};
 }
 
 /** Runs `command args…` (with `input` on its stdin, when given), answering its exit status and text. */
